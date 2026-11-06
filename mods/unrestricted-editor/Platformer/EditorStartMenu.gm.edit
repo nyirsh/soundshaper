@@ -1,0 +1,32 @@
+@@ find
+                this.parent.gameProcess.worldScaleProcess.minBPM = MATH_MIN(160, current + 1); 
+@@ replace
+                this.parent.gameProcess.worldScaleProcess.minBPM = current + 1; 
+@@ end
+
+@@ find
+                this.parent.gameProcess.worldScaleProcess.minBPM = MATH_MAX(75, current - 1);  
+@@ replace
+                this.parent.gameProcess.worldScaleProcess.minBPM = MATH_MAX(1, current - 1);  
+@@ end
+
+@@ find
+                if(value > 6){
+                    value = 6; 
+                }
+@@ replace
+                //if(value > 6){
+                //    value = 6; 
+                //}
+@@ end
+
+@@ find
+                if(value < -6){
+                    value = -6; 
+                }
+@@ replace
+                //if(value < -6){
+                //    value = -6; 
+                //}
+@@ end
+

@@ -1,0 +1,19 @@
+# "MRW Test", an album the developers left out of the campaign: three test tracks whose levels shipped with
+# the game (mrwTest01 to 03), with Vic Nguyen's cover. The album is only commented out: this takes the
+# comment away. Its levels are unfinished tests, so expect them to look and play like it.
+@@ find
+/* mrw inserting new campaign album here
+@@ replace
+// mrw inserting new campaign album here (shown by the hidden-test-album mod)
+@@ end
+
+@@ find
+            bsides = {
+            }
+        },
+*/
+@@ replace
+            bsides = {
+            }
+        },
+@@ end

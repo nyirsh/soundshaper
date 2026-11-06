@@ -1,0 +1,8 @@
+# DEBUG_KEYS_ON is set by the game's executable, and off in the retail game; the scripts read it as an
+# ordinary global, so setting it here, before any other script runs, turns on what it gates: the debug
+# menu (Select + Triangle) and the no-clip cheat (R1 + Triangle + Circle).
+@@ after
+global JOYSTICK_CONFIGURATION = "shawhan";
+@@ insert
+global DEBUG_KEYS_ON = 1;
+@@ end

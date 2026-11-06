@@ -1,0 +1,154 @@
+@@ find
+    // local t=this.addWidget();
+@@ replace
+    //local t=this.addWidget();
+@@ end
+
+@@ find
+            this.albumTouchScroll=true;
+        }
+    };
+    
+    t.selectPrevAlbum=function() {
+@@ replace
+        } else {
+            this.curRecordIndex=0;
+        }
+    };
+    
+    t.selectPrevAlbum=function() {
+@@ end
+
+@@ find
+    };
+    
+    t.selectPrevAlbum=function() {
+@@ replace
+        this.albumTouchScroll=true;
+    };
+    
+    t.selectPrevAlbum=function() {
+@@ end
+
+@@ find
+            this.albumTouchScroll=true;
+@@ replace
+        } else {
+            this.curRecordIndex=this.records.size-1;
+@@ end
+
+@@ find
+    };
+            
+    t.destructor=function() {
+@@ replace
+        this.albumTouchScroll=true;
+    };
+            
+    t.destructor=function() {
+@@ end
+
+@@ find
+    };
+          
+
+    t.refreshRecords = function(){
+@@ replace
+    };
+
+
+    t.refreshRecords = function(){
+@@ end
+
+@@ find
+         this.parent.recordPlayer.setupRecord(
+            this.parent.albumList[this.curRecordIndex],
+@@ replace
+        this.parent.recordPlayer.setupRecord(
+            this.parent.albumList[this.curRecordIndex],
+@@ end
+
+@@ find
+          );
+    }; 
+@@ replace
+        );
+    }; 
+@@ end
+
+@@ find
+             record.drawLabel=function(drawList,z) {
+@@ replace
+            record.drawLabel=function(drawList,z) {
+@@ end
+
+@@ find
+                drawList.pushAttributes(); 
+              
+                                      
+                // draw the record cover
+@@ replace
+                drawList.pushAttributes(); 
+
+
+                // draw the record cover
+@@ end
+
+@@ find
+                          drawList.translate(0,0,ZINCER);
+@@ replace
+                drawList.translate(0,0,ZINCER);
+@@ end
+
+@@ find
+                // draw the medallion, if applicable
+               
+                
+                drawList.popAttributes();
+@@ replace
+                // draw the medallion, if applicable
+
+                
+                drawList.popAttributes();
+@@ end
+
+@@ find
+                drawList.popMatrix(); 
+            
+              
+            };
+@@ replace
+                drawList.popMatrix(); 
+            
+
+            };
+@@ end
+
+@@ find
+    };
+                 
+    t.drawLabel=function(drawList,z) {
+@@ replace
+    };
+
+    t.drawLabel=function(drawList,z) {
+@@ end
+
+@@ find
+       if(this.records[this.curRecordIndex].isCommunityLink){
+@@ replace
+    if(this.records[this.curRecordIndex].isCommunityLink){
+@@ end
+
+@@ find
+       }
+       else if(?this.shouldShowTitles && this.shouldShowTitles == true ){
+            
+        
+            // ALBUM TITLE
+@@ replace
+    }
+    else if(?this.shouldShowTitles && this.shouldShowTitles == true ){
+            // ALBUM TITLE
+@@ end
+

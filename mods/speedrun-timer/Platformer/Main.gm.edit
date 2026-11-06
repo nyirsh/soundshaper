@@ -1,0 +1,35 @@
+# A running timer at the top right of the screen while playing a level: the time since you spawned, as the
+# pause menu shows it (the game restarts it when you spawn). Not shown in the editor or while loading.
+# Each character has a slot of its own, the same for every digit, so the timer does not wobble as they change.
+@@ before any-indent
+this.winState.call("postDraw",drawList,this);
+@@ insert
+// Speedrun timer (speedrun-timer mod)
+if (?this.player && !this.player.isWizard() && !this.isLoadingLevel()) {
+    drawList.pushMatrix();
+    drawList.pushAttributes();
+    drawList.setAttrDepthTest(false);
+    drawList.setAttrDepthWrite(false);
+    drawList.translate(Video.getAspectRatio() / 2.0 - 0.03, 0.5 - 0.07, 0);
+    FONTHELPER_SetHeavyLargeFont(drawList);
+    drawList.setColour(1, 1, 1, 0.85);
+    local timerText = STRINGHELPER_MakeTimeTable(GameSystem.getMSSincePlayStart());
+    local timerHeight = 0.045;
+    local digitSlot = timerHeight * 0.6;
+    local timerX = 0.0;
+    local timerIndex;
+    // From the right edge leftwards: a digit's slot is as wide as the widest digit, ":" and "." have half of one
+    for (timerIndex = STRINGHELPER_GetLength(timerText) - 1; timerIndex >= 0; timerIndex -= 1) {
+        local timerChar = STRINGHELPER_GetChar(timerIndex, timerText);
+        local timerSlot = digitSlot;
+        if (timerChar == ":" || timerChar == ".") {
+            timerSlot = digitSlot * 0.5;
+        }
+        timerX -= timerSlot;
+        drawList.print(timerX + timerSlot / 2.0, 0, 0, timerChar, timerHeight, TEXTALIGN_CENTER);
+    }
+    drawList.popAttributes();
+    drawList.popMatrix();
+}
+
+@@ end

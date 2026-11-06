@@ -1,0 +1,730 @@
+@@ find
+                /*
+                {
+@@ replace
+                {
+@@ end
+
+@@ find
+                */
+                {
+@@ replace
+                {
+@@ end
+
+@@ find
+                    packNumber=DLC_PACK_CAR,
+                    isDLC = true, 
+                    unlock = function() {
+                        SAVEDATAHELPER_UnlockTrack("car", "carDLC_metal", "Heck on Wheels");
+@@ replace
+                    //packNumber=DLC_PACK_CAR,
+                    //isDLC = false, 
+                    unlock = function() {
+                        SAVEDATAHELPER_UnlockTrack("car", "carDLC_metal", "Heck on Wheels");
+@@ end
+
+@@ find
+                    packNumber=DLC_PACK_CAR,
+                    isDLC = true, 
+@@ replace
+                    //packNumber=DLC_PACK_CAR,
+                    //isDLC = false, 
+@@ end
+
+@@ find
+        isDLC=true,
+        packNumber=DLC_PACK_NOTES_ACOUSTIC,
+    },
+    {
+        title=_("Guitar Serenity 2"),
+@@ replace
+        ////isDLC=true,
+        //packNumber=DLC_PACK_NOTES_ACOUSTIC,
+    },
+    {
+        title=_("Guitar Serenity 2"),
+@@ end
+
+@@ find
+        isDLC=true,
+        packNumber=DLC_PACK_NOTES_ACOUSTIC,
+    },
+    {
+        title=_("Kalimba Magic"),
+@@ replace
+        ////isDLC=true,
+        //packNumber=DLC_PACK_NOTES_ACOUSTIC,
+    },
+    {
+        title=_("Kalimba Magic"),
+@@ end
+
+@@ find
+        isDLC=true,
+        packNumber=DLC_PACK_NOTES_ACOUSTIC,
+    },
+    {
+        title=_("Piano? PiaYES!"),
+@@ replace
+        ////isDLC=true,
+        //packNumber=DLC_PACK_NOTES_ACOUSTIC,
+    },
+    {
+        title=_("Piano? PiaYES!"),
+@@ end
+
+@@ find
+        isDLC=true,
+        packNumber=DLC_PACK_NOTES_ACOUSTIC,
+    },
+    {
+@@ replace
+        ////isDLC=true,
+        //packNumber=DLC_PACK_NOTES_ACOUSTIC,
+    },
+    {
+@@ end
+
+@@ find
+        isDLC=true,
+        packNumber=DLC_PACK_NOTES_ACOUSTIC,
+@@ replace
+        ////isDLC=true,
+        //packNumber=DLC_PACK_NOTES_ACOUSTIC,
+@@ end
+
+@@ find
+        isDLC=true,
+        packNumber=DLC_PACK_NOTES_DRUMS,
+    },
+    {
+        title=_("Groovology 101"),
+@@ replace
+        ////isDLC=true,
+        //packNumber=DLC_PACK_NOTES_DRUMS,
+    },
+    {
+        title=_("Groovology 101"),
+@@ end
+
+@@ find
+        isDLC=true,
+        packNumber=DLC_PACK_NOTES_DRUMS,
+    },
+    {
+        title=_("Lazy Day Beat"),
+@@ replace
+        ////isDLC=true,
+        //packNumber=DLC_PACK_NOTES_DRUMS,
+    },
+    {
+        title=_("Lazy Day Beat"),
+@@ end
+
+@@ find
+        isDLC=true,
+        packNumber=DLC_PACK_NOTES_DRUMS,
+    },
+    {
+        title=_("Robot Invasion"),
+@@ replace
+        ////isDLC=true,
+        //packNumber=DLC_PACK_NOTES_DRUMS,
+    },
+    {
+        title=_("Robot Invasion"),
+@@ end
+
+@@ find
+        isDLC=true,
+        packNumber=DLC_PACK_NOTES_DRUMS,
+    },
+    {
+@@ replace
+        ////isDLC=true,
+        //packNumber=DLC_PACK_NOTES_DRUMS,
+    },
+    {
+@@ end
+
+@@ find
+        isDLC=true,
+        packNumber=DLC_PACK_NOTES_DRUMS,
+@@ replace
+        ////isDLC=true,
+        //packNumber=DLC_PACK_NOTES_DRUMS,
+@@ end
+
+@@ find
+        isDLC=true,
+        packNumber=DLC_PACK_NOTES_8BIT,
+    },
+    {
+        title=_("Danger! Danger!"),
+@@ replace
+        ////isDLC=true,
+        //packNumber=DLC_PACK_NOTES_8BIT,
+    },
+    {
+        title=_("Danger! Danger!"),
+@@ end
+
+@@ find
+        isDLC=true,
+        packNumber=DLC_PACK_NOTES_8BIT,
+    },
+    {
+        title=_("Bass Boss"),
+@@ replace
+        ////isDLC=true,
+        //packNumber=DLC_PACK_NOTES_8BIT,
+    },
+    {
+        title=_("Bass Boss"),
+@@ end
+
+@@ find
+        isDLC=true,
+        packNumber=DLC_PACK_NOTES_8BIT,
+    },
+    {
+        title=_("Underworld"),
+@@ replace
+        ////isDLC=true,
+        //packNumber=DLC_PACK_NOTES_8BIT,
+    },
+    {
+        title=_("Underworld"),
+@@ end
+
+@@ find
+        isDLC=true,
+        packNumber=DLC_PACK_NOTES_8BIT,
+    },
+    {
+@@ replace
+        ////isDLC=true,
+        //packNumber=DLC_PACK_NOTES_8BIT,
+    },
+    {
+@@ end
+
+@@ find
+        isDLC=true,
+        packNumber=DLC_PACK_NOTES_8BIT,
+@@ replace
+        ////isDLC=true,
+        //packNumber=DLC_PACK_NOTES_8BIT,
+@@ end
+
+@@ find
+        isDLC=true,
+        packNumber=DLC_PACK_CAR,
+    },
+
+	{
+        title=_("Synth Madness 2"),
+@@ replace
+        ////isDLC=true,
+        //packNumber=DLC_DUMMY,
+    },
+
+	{
+        title=_("Synth Madness 2"),
+@@ end
+
+@@ find
+        isDLC=true,
+        packNumber=DLC_PACK_CAR,
+    },
+
+	{
+@@ replace
+        ////isDLC=true,
+        //packNumber=DLC_DUMMY,
+    },
+
+	{
+@@ end
+
+@@ find
+        isDLC=true,
+        packNumber=DLC_PACK_CAR,
+    },
+    
+    {
+@@ replace
+        ////isDLC=true,
+        //packNumber=DLC_DUMMY,
+    },
+    
+    {
+@@ end
+
+@@ find
+        isDLC=true,
+        packNumber=DLC_PACK_CAR,
+    },	
+@@ replace
+        ////isDLC=true,
+        //packNumber=DLC_DUMMY,
+    },	
+@@ end
+
+@@ find
+        isDLC=true,
+        packNumber=DLC_PACK_CAR,
+@@ replace
+        ////isDLC=true,
+        //packNumber=DLC_DUMMY,
+@@ end
+
+@@ find
+        isDLC=true,
+        packNumber=DLC_PACK_NOTES_80S,
+    },
+	
+    {
+        title=_("Shoulder Pads"),
+@@ replace
+        ////isDLC=true,
+        //packNumber=DLC_PACK_NOTES_80S,
+    },
+	
+    {
+        title=_("Shoulder Pads"),
+@@ end
+
+@@ find
+        isDLC=true,
+        packNumber=DLC_PACK_NOTES_80S,
+    },
+
+    {
+        title=_("Driving the Autobahn"),
+@@ replace
+        ////isDLC=true,
+        //packNumber=DLC_PACK_NOTES_80S,
+    },
+
+    {
+        title=_("Driving the Autobahn"),
+@@ end
+
+@@ find
+        isDLC=true,
+        packNumber=DLC_PACK_NOTES_80S,
+    },
+	
+    {
+@@ replace
+        ////isDLC=true,
+        //packNumber=DLC_PACK_NOTES_80S,
+    },
+	
+    {
+@@ end
+
+@@ find
+        isDLC=true,
+        packNumber=DLC_PACK_NOTES_80S,
+    },
+
+    {
+@@ replace
+        ////isDLC=true,
+        //packNumber=DLC_PACK_NOTES_80S,
+    },
+
+    {
+@@ end
+
+@@ find
+        isDLC=true,
+        packNumber=DLC_PACK_NOTES_80S,
+@@ replace
+        ////isDLC=true,
+        //packNumber=DLC_PACK_NOTES_80S,
+@@ end
+
+@@ find
+        isDLC=true,
+        packNumber=DLC_PACK_NOTES_BRASS,
+    },
+    {
+        title=_("Battle of the Saxes"),
+@@ replace
+        ////isDLC=true,
+        //packNumber=DLC_PACK_NOTES_BRASS,
+    },
+    {
+        title=_("Battle of the Saxes"),
+@@ end
+
+@@ find
+        isDLC=true,
+        packNumber=DLC_PACK_NOTES_BRASS,
+    },
+    {
+        title=_("Triumph Horns"),
+@@ replace
+        ////isDLC=true,
+        //packNumber=DLC_PACK_NOTES_BRASS,
+    },
+    {
+        title=_("Triumph Horns"),
+@@ end
+
+@@ find
+        isDLC=true,
+        packNumber=DLC_PACK_NOTES_BRASS,
+    },
+    {
+        title=_("Jazz Hands"),
+@@ replace
+        ////isDLC=true,
+        //packNumber=DLC_PACK_NOTES_BRASS,
+    },
+    {
+        title=_("Jazz Hands"),
+@@ end
+
+@@ find
+        isDLC=true,
+        packNumber=DLC_PACK_NOTES_BRASS,
+    },
+    {
+@@ replace
+        ////isDLC=true,
+        //packNumber=DLC_PACK_NOTES_BRASS,
+    },
+    {
+@@ end
+
+@@ find
+        isDLC=true,
+        packNumber=DLC_PACK_NOTES_BRASS,
+@@ replace
+        ////isDLC=true,
+        //packNumber=DLC_PACK_NOTES_BRASS,
+@@ end
+
+@@ find
+        isDLC=true,
+        packNumber=DLC_PACK_NOTES_DUBSTEP,
+    },
+	
+    {
+        title=_("Synth Grime"),
+@@ replace
+        ////isDLC=true,
+        //packNumber=DLC_PACK_NOTES_DUBSTEP,
+    },
+	
+    {
+        title=_("Synth Grime"),
+@@ end
+
+@@ find
+        isDLC=true,
+        packNumber=DLC_PACK_NOTES_DUBSTEP,
+    },
+	
+    {
+        title=_("Filthy Bass Monster"),
+@@ replace
+        ////isDLC=true,
+        //packNumber=DLC_PACK_NOTES_DUBSTEP,
+    },
+	
+    {
+        title=_("Filthy Bass Monster"),
+@@ end
+
+@@ find
+        isDLC=true,
+        packNumber=DLC_PACK_NOTES_DUBSTEP,
+    },
+	
+    {
+        title=_("Half-Time Drum Loops"),
+@@ replace
+        ////isDLC=true,
+        //packNumber=DLC_PACK_NOTES_DUBSTEP,
+    },
+	
+    {
+        title=_("Half-Time Drum Loops"),
+@@ end
+
+@@ find
+        isDLC=true,
+        packNumber=DLC_PACK_NOTES_DUBSTEP,
+    },
+	
+    {
+@@ replace
+        ////isDLC=true,
+        //packNumber=DLC_PACK_NOTES_DUBSTEP,
+    },
+	
+    {
+@@ end
+
+@@ find
+        isDLC=true,
+        packNumber=DLC_PACK_NOTES_DUBSTEP,
+@@ replace
+        ////isDLC=true,
+        //packNumber=DLC_PACK_NOTES_DUBSTEP,
+@@ end
+
+@@ find
+        isDLC=true,
+        packNumber=DLC_PACK_NOTES_OLDSCHOOL,
+    },
+    {
+        title=_("The Five Elements"),
+@@ replace
+        ////isDLC=true,
+        //packNumber=DLC_PACK_NOTES_OLDSCHOOL,
+    },
+    {
+        title=_("The Five Elements"),
+@@ end
+
+@@ find
+        isDLC=true,
+        packNumber=DLC_PACK_NOTES_OLDSCHOOL,
+    },
+    {
+        title=_("On the One's and Two's"),
+@@ replace
+        ////isDLC=true,
+        //packNumber=DLC_PACK_NOTES_OLDSCHOOL,
+    },
+    {
+        title=_("On the One's and Two's"),
+@@ end
+
+@@ find
+        isDLC=true,
+        packNumber=DLC_PACK_NOTES_OLDSCHOOL,
+    },
+    {
+        title=_("The Drummer Gets Wicked"),
+@@ replace
+        ////isDLC=true,
+        //packNumber=DLC_PACK_NOTES_OLDSCHOOL,
+    },
+    {
+        title=_("The Drummer Gets Wicked"),
+@@ end
+
+@@ find
+        isDLC=true,
+        packNumber=DLC_PACK_NOTES_OLDSCHOOL,
+    },
+    {
+@@ replace
+        ////isDLC=true,
+        //packNumber=DLC_PACK_NOTES_OLDSCHOOL,
+    },
+    {
+@@ end
+
+@@ find
+        isDLC=true,
+        packNumber=DLC_PACK_NOTES_OLDSCHOOL,
+@@ replace
+        ////isDLC=true,
+        //packNumber=DLC_PACK_NOTES_OLDSCHOOL,
+@@ end
+
+@@ find
+        isDLC=true,
+        packNumber=DLC_PACK_NOTES_VOCODER,
+    },
+    {
+        title=_("Artificial Ah Yeah!"),
+@@ replace
+        ////isDLC=true,
+        //packNumber=DLC_PACK_NOTES_VOCODER,
+    },
+    {
+        title=_("Artificial Ah Yeah!"),
+@@ end
+
+@@ find
+        isDLC=true,
+        packNumber=DLC_PACK_NOTES_VOCODER,
+    },
+    {
+        title=_("Word to Your Motherboard"),
+@@ replace
+        ////isDLC=true,
+        //packNumber=DLC_PACK_NOTES_VOCODER,
+    },
+    {
+        title=_("Word to Your Motherboard"),
+@@ end
+
+@@ find
+        isDLC=true,
+        packNumber=DLC_PACK_NOTES_VOCODER,
+    },
+    {
+        title=_("Text to Speech"),
+@@ replace
+        ////isDLC=true,
+        //packNumber=DLC_PACK_NOTES_VOCODER,
+    },
+    {
+        title=_("Text to Speech"),
+@@ end
+
+@@ find
+        isDLC=true,
+        packNumber=DLC_PACK_NOTES_VOCODER,
+    },
+    {
+@@ replace
+        ////isDLC=true,
+        //packNumber=DLC_PACK_NOTES_VOCODER,
+    },
+    {
+@@ end
+
+@@ find
+        isDLC=true,
+        packNumber=DLC_PACK_NOTES_VOCODER,
+@@ replace
+        ////isDLC=true,
+        //packNumber=DLC_PACK_NOTES_VOCODER,
+@@ end
+
+@@ find
+        isDLC=true,
+        packNumber=DLC_PACK_NOTES_FUTUREFUNK3000,
+    },
+    {
+        title=_("Interstellar Funkonauts"),
+@@ replace
+        ////isDLC=true,
+        //packNumber=DLC_PACK_NOTES_FUTUREFUNK3000,
+    },
+    {
+        title=_("Interstellar Funkonauts"),
+@@ end
+
+@@ find
+        isDLC=true,
+        packNumber=DLC_PACK_NOTES_FUTUREFUNK3000,
+    },
+    {
+        title=_("Something Smells Funky in Here!"),
+@@ replace
+        ////isDLC=true,
+        //packNumber=DLC_PACK_NOTES_FUTUREFUNK3000,
+    },
+    {
+        title=_("Something Smells Funky in Here!"),
+@@ end
+
+@@ find
+        isDLC=true,
+        packNumber=DLC_PACK_NOTES_FUTUREFUNK3000,
+    },
+    {
+        title=_("Mission to Planet Drums"),
+@@ replace
+        ////isDLC=true,
+        //packNumber=DLC_PACK_NOTES_FUTUREFUNK3000,
+    },
+    {
+        title=_("Mission to Planet Drums"),
+@@ end
+
+@@ find
+        isDLC=true,
+        packNumber=DLC_PACK_NOTES_FUTUREFUNK3000,
+    },
+    {
+@@ replace
+        ////isDLC=true,
+        //packNumber=DLC_PACK_NOTES_FUTUREFUNK3000,
+    },
+    {
+@@ end
+
+@@ find
+        isDLC=true,
+        packNumber=DLC_PACK_NOTES_FUTUREFUNK3000,
+@@ replace
+        ////isDLC=true,
+        //packNumber=DLC_PACK_NOTES_FUTUREFUNK3000,
+@@ end
+
+@@ find
+        isDLC=true,
+        packNumber=DLC_PACK_ART_HOHOKUM,
+    },
+    {
+        title=_("Hohokum Remix: Drum Kit"),
+@@ replace
+        ////isDLC=true,
+        //packNumber=DLC_PACK_ART_HOHOKUM,
+    },
+    {
+        title=_("Hohokum Remix: Drum Kit"),
+@@ end
+
+@@ find
+        isDLC=true,
+        packNumber=DLC_PACK_ART_HOHOKUM,
+    },
+    {
+        title=_("Hohokum Remix: Drum Loops"),
+@@ replace
+        ////isDLC=true,
+        //packNumber=DLC_PACK_ART_HOHOKUM,
+    },
+    {
+        title=_("Hohokum Remix: Drum Loops"),
+@@ end
+
+@@ find
+        isDLC=true,
+        packNumber=DLC_PACK_ART_HOHOKUM,
+    },
+    {
+        title=_("Hohokum Remix: Guitar Loops"),
+@@ replace
+        ////isDLC=true,
+        //packNumber=DLC_PACK_ART_HOHOKUM,
+    },
+    {
+        title=_("Hohokum Remix: Guitar Loops"),
+@@ end
+
+@@ find
+        isDLC=true,
+        packNumber=DLC_PACK_ART_HOHOKUM,
+    },
+    {
+@@ replace
+        ////isDLC=true,
+        //packNumber=DLC_PACK_ART_HOHOKUM,
+    },
+    {
+@@ end
+
+@@ find
+        isDLC=true,
+        packNumber=DLC_PACK_ART_HOHOKUM,
+@@ replace
+        ////isDLC=true,
+        //packNumber=DLC_PACK_ART_HOHOKUM,
+@@ end
+

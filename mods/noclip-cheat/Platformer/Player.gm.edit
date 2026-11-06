@@ -1,0 +1,11 @@
+# Sony's developer no-clip cheat, on in the retail game: hold R1 + Triangle + Circle to pass through
+# everything and steer freely; let go to play on. Levels played with it are marked as cheated
+# (DONTPOSTBECAUSEYOUCHEATED), as the game does itself. The game only allows it when DEBUG_KEYS_ON is
+# set, which it is not in the retail game; here it is allowed always, whether that is set or not.
+@@ find any-indent
+if (DEBUG_KEYS_ON) {
+    if (((Input.isKeyPressed(JOYSTICK0_R1) && Input.isKeyPressed(JOYSTICK0_TRIANGLE) && Input.isKeyPressed(JOYSTICK0_CIRCLE)) || Input.isKeyPressed(KEYBOARD_SPACE)) && !this.isWizard()) {
+@@ replace
+if (1) {
+    if (((Input.isKeyPressed(JOYSTICK0_R1) && Input.isKeyPressed(JOYSTICK0_TRIANGLE) && Input.isKeyPressed(JOYSTICK0_CIRCLE)) || Input.isKeyPressed(KEYBOARD_SPACE)) && !this.isWizard()) {
+@@ end

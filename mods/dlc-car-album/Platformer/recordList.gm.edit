@@ -1,0 +1,98 @@
+# The car DLC album the game leaves commented out ("DLC"), playable: its two tracks whose levels shipped whole,
+# "The Trials" and then "Car", the first unlocking the second. Its preview track (whose level never shipped
+# where the game looks, and which crashed), a "coming soon" one and a playtest one are left out.
+
+@@ find
+        /*
+        {
+@@ replace
+        {
+@@ end
+
+@@ find
+                    trackName = "The Trials (Preview)",
+                    baseFilename = "carDLC_easy",
+                    isDLC = true,
+                    packNumber = DLC_PACK_CAR,
+                    unlock = function() {
+                    }
+                },
+                {
+                    trackName = "The Trials",
+@@ replace
+                    trackName = "The Trials",
+@@ end
+
+@@ find
+                    isDLC = true,
+                    packNumber = DLC_PACK_CAR,
+                    unlock = function() {
+                    }
+                },
+                {
+@@ replace
+                    unlock = function() {
+                    }
+                },
+                {
+@@ end
+
+@@ find
+                    }
+                },
+                {
+                    trackName = "Car",
+                    baseFilename = "carDLC_metal",
+@@ replace
+                        SAVEDATAHELPER_SetTrackNotification("DLC", this.baseFilename, false);
+                        SAVEDATAHELPER_UnlockTrack("DLC", "carDLC_metal", "Car");
+                    }
+                },
+                {
+                    trackName = "Car",
+                    baseFilename = "carDLC_metal",
+@@ end
+
+@@ find
+                    isDLC = true,
+                    packNumber = DLC_DUMMY,
+                    unlock = function() {
+                    }
+                },
+                {
+@@ replace
+                    unlock = function() {
+                    }
+                },
+                {
+@@ end
+
+@@ find
+                    }
+                },
+                {
+                    trackName = "Car",
+                    baseFilename = "comingSoon",
+                    isDLC = true,
+                    packNumber = DLC_DUMMY,
+                    unlock = function() {
+                    }
+                },
+
+                {
+                    trackName = "Car PLAYTEST",
+                    baseFilename = "temp/carDLC_for_playtest",
+                    isDLC = true,
+                    packNumber = DLC_PACK_CAR,
+                    unlock = function() {
+@@ replace
+                        SAVEDATAHELPER_SetTrackNotification("DLC", this.baseFilename, false);
+@@ end
+
+@@ find
+        }
+        */
+@@ replace
+        },
+@@ end
+

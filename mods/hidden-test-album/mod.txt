@@ -1,0 +1,4 @@
+Hidden test album (MRW Test)
+Brings back "MRW Test", an album the developers left out of the campaign: three test tracks whose levels shipped with the game.
+Its levels are unfinished tests, so expect them to look and play like it. Works alone or with Unlock all levels.
+Changes Platformer/recordList.gm.

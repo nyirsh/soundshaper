@@ -1,0 +1,40 @@
+# Two of the developers' tools, shipped with the game but never reachable, as entries in the debug menu:
+# - Console: the game's log. D-pad scrolls, L1/R1 page, Triangle goes to the top, X to the bottom, START closes it.
+# - Colour editor: the game's colours, live. Select + Up closes it. Made for the developers, so expect rough edges.
+# The debug menu itself opens with Select + Triangle once the Debug menu plus mod (DEBUG_KEYS_ON) is installed too.
+@@ after any-indent
+data.label = "Lock All Entites"; 
+data.id="lockEntities";
+tempCell.setupFromDataArray(data); 
+lv.addCell(tempCell);
+@@ insert
+
+local tempCell = LISTCELL_DEBUG();
+this.menuOptions.pushBack(tempCell);
+local data = table();
+data.label = "Console (log)";
+data.id="devConsole";
+tempCell.setupFromDataArray(data);
+lv.addCell(tempCell);
+
+local tempCell = LISTCELL_DEBUG();
+this.menuOptions.pushBack(tempCell);
+local data = table();
+data.label = "Colour editor";
+data.id="devColourEditor";
+tempCell.setupFromDataArray(data);
+lv.addCell(tempCell);
+@@ end
+
+@@ before any-indent
+} else if (id=="unlockLevels") {
+@@ insert
+} else if (id=="devConsole") {
+    GameMonkeyScript.loadScript("ConsoleProcess.gm");
+    GameSystem.runProcess("ConsoleProcess");
+    this.exiting=true;
+} else if (id=="devColourEditor") {
+    GameMonkeyScript.loadScript("ColourEditorProcess.gm");
+    GameSystem.runProcess("ColourEditorProcess");
+    this.exiting=true;
+@@ end

@@ -1,0 +1,5 @@
+Developer tools
+Adds the developers' log console and colour editor to the debug menu. Both shipped with the game but were never reachable.
+Console: D-pad scrolls, L1/R1 page, Triangle top, X bottom, START closes. Colour editor: Select + Up closes; expect rough edges.
+Needs the debug menu, so install Debug menu plus too.
+Changes Platformer/DebugMenuNew.gm.

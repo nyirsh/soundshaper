@@ -1,0 +1,9 @@
+# Every object in the level editor unlocked, without playing the campaign for them, through the switch the
+# developers left for it: gHACK_UNLOCK_ALL_ENTITIES, on in their own builds and off in the retail one. It
+# changes nothing in an existing save, so taking the mod away locks things again as before; it also unlocks
+# objects other mods add to the editor. Only a save created while it is on records everything as unlocked.
+@@ find
+global gHACK_UNLOCK_ALL_ENTITIES = (false == SYSTEM_IsRetailBuild());
+@@ replace
+global gHACK_UNLOCK_ALL_ENTITIES = true;
+@@ end

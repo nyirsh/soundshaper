@@ -1,0 +1,453 @@
+@@ find
+if(0){
+            local tempCell = LISTCELL_DEBUG();  
+            this.menuOptions.pushBack(tempCell); 
+            local data = table(); 
+            data.label = "test popup"; 
+            data.id="testPopup";
+            tempCell.setupFromDataArray(data); 
+            lv.addCell(tempCell);
+}
+            if (?LAUNCH_EDIT_TUTORIAL&&LAUNCH_EDIT_TUTORIAL==2) {
+@@ replace
+            if (?LAUNCH_EDIT_TUTORIAL&&LAUNCH_EDIT_TUTORIAL==2) {
+@@ end
+
+@@ find
+            }
+            
+if(1){
+            global gHACK_BSIDES_AVAILABLE;
+@@ replace
+            }
+            
+            
+            local tempCell = LISTCELL_DEBUG();  
+            this.menuOptions.pushBack(tempCell); 
+            local data = table(); 
+            data.label = "test popup"; 
+            data.id="testPopup";
+            tempCell.setupFromDataArray(data); 
+            lv.addCell(tempCell);
+            
+            local process = GameSystem.getProcess("Platformer_Main");
+            if (?process) {
+				if (process.showingDebugInfo) {
+					local tempCell = LISTCELL_DEBUG();  
+					this.menuOptions.pushBack(tempCell); 
+					local data = table(); 
+					data.label = "disable debug overlay"; 
+					data.id="enableDebugOverelay";
+					tempCell.setupFromDataArray(data); 
+					lv.addCell(tempCell);
+				} else {
+					local tempCell = LISTCELL_DEBUG();  
+					this.menuOptions.pushBack(tempCell); 
+					local data = table(); 
+					data.label = "enable bsides"; 
+					data.label = "enable debug overlay"; 
+					data.id="enableDebugOverelay";
+					tempCell.setupFromDataArray(data); 
+					lv.addCell(tempCell);
+				}
+			}
+            
+            global gHACK_BSIDES_AVAILABLE;
+@@ end
+
+@@ find
+            }
+}
+if(1){
+            local tempCell = LISTCELL_DEBUG();  
+@@ replace
+            }
+            
+            
+            local tempCell = LISTCELL_DEBUG();  
+@@ end
+
+@@ find
+            lv.addCell(tempCell);
+}
+
+            local tempCell = LISTCELL_DEBUG();  
+@@ replace
+            lv.addCell(tempCell);
+            
+
+            local tempCell = LISTCELL_DEBUG();  
+@@ end
+
+@@ find
+                RunEditorTrophyMenuProcess();
+@@ replace
+                RunEditorTrophyMenuProcess();
+                
+            }  else if (id=="enableDebugOverelay") {
+                local process = GameSystem.getProcess("Platformer_Main");
+                if (?process) {
+                    process.showingDebugInfo=!process.showingDebugInfo;
+                }
+                this.exiting=true;
+@@ end
+
+@@ find
+if(1){
+    // make row data
+    local rows={
+        {
+            titleText="YOYOYOY",
+            descText="hey, what's up man",
+        },
+        {
+            titleText="IT BE BAD",
+            descText="guy it's bad",
+        },
+        {
+            titleText="DYYYAAAAMMM",
+            descText="that's some spicy chicken!",
+        },
+        {
+            titleText="DYYYAAAAMMM",
+            descText="that's some spicy chicken!",
+        },
+        {
+            titleText="DYYYAAAAMMM",
+            descText="that's some spicy chicken!",
+        },
+        {
+            titleText="DYYYAAAAMMM",
+            descText="that's some spicy chicken!",
+        },
+        {
+            titleText="DYYYAAAAMMM",
+            descText="that's some spicy chicken!",
+        },
+    };
+@@ replace
+				if(1){
+					// make row data
+					local rows={
+						{
+							titleText="YOYOYOY",
+							descText="hey, what's up man",
+						},
+						{
+							titleText="IT BE BAD",
+							descText="guy it's bad",
+						},
+						{
+							titleText="DYYYAAAAMMM",
+							descText="that's some spicy chicken!",
+						},
+						{
+							titleText="DYYYAAAAMMM",
+							descText="that's some spicy chicken!",
+						},
+						{
+							titleText="DYYYAAAAMMM",
+							descText="that's some spicy chicken!",
+						},
+						{
+							titleText="DYYYAAAAMMM",
+							descText="that's some spicy chicken!",
+						},
+						{
+							titleText="DYYYAAAAMMM",
+							descText="that's some spicy chicken!",
+						},
+					};
+@@ end
+
+@@ find
+    // install common row functions/data
+    for (i=0;?rows[i];i+=1) {
+        local t=rows[i];
+        t.draw=function(drawList,left,right,top,bottom,parent) {
+            local x=left;
+            local yinc=SW;
+            local y=top-yinc;
+            drawList.setColour(1,0,0,1);
+            y-=drawList.print(x,y,0,this.descText,yinc,TEXTALIGN_LEFT);
+            drawList.setColour(0,0,1,1);
+            y-=drawList.print(x,y,0,this.titleText,yinc,TEXTALIGN_LEFT);
+        };
+        t.update=function(msElapsed,parent) {
+        };
+    }
+    local settings=GENERICSCROLLINGSELECTABLE_DEFAULT_CONSTANTS();
+    settings.ELEMENT_HEIGHT=SW*3;
+    RunGenericScrollingSelectableMenuProcess(SW*2*2*8,SW*2*2*(2+2),"Grief Menu","good grief!",rows,settings);
+}else if(1){
+    //local popup=MakeCreditsPopupTable();
+    //local proc = GameSystem.runProcess("Platformer_PopupProcess");
+    //proc.configure({popup});
+    /*
+local faceMeltPopup={
+    width = SW * 2.0*2.0 * 9.0,
+    titleTable = {
+        text = _("Extras Added"),
+    },
+    bodyTable={
+        {
+            type="text",
+            text=_("Death mode challenges added! Warning: these will melt your face!"),
+        },
+    },
+    buttonTable = {
+        {
+            text = _("Ok"),
+            button = JOYSTICK0_ACCEPT,
+            data = {}
+        }
+    }
+};
+local musicChallengePopup={
+    width = SW * 2.0*2.0 * 9.0,
+    titleTable = {
+        text = _("Extras Added"),
+    },
+    bodyTable={
+        {
+            type="text",
+            text=_("Beat School levels added! It's a great way to learn to make beats."),
+        },
+    },
+    buttonTable = {
+        {
+            text = _("Ok"),
+            button = JOYSTICK0_ACCEPT,
+            data = {}
+        }
+    }
+};
+local encorePopup={
+    width = SW * 2.0*2.0 * 9.0,
+    titleTable = {
+        text = _("Encore"),
+    },
+    bodyTable={
+        {
+            type="text",
+            text=_("Continue your musical journey in the community where others like you are creating and playing levels."),
+        },
+    },
+    buttonTable = {
+        {
+            text = _("Ok"),
+            button = JOYSTICK0_ACCEPT,
+            data = {}
+        }
+    }
+};
+local winPopup={
+    width = SW * 2.0*2.0 * 9.0,
+    titleTable = {
+        text = _("Complete"),
+    },
+    bodyTable={
+        {
+            type="text",
+            text=_("You've completed all the levels!"),
+        },
+    },
+    buttonTable = {
+        {
+            text = _("Ok"),
+            button = JOYSTICK0_ACCEPT,
+            data = {},
+        }
+    }
+};
+//proc.configure({winPopup,faceMeltPopup,musicChallengePopup,encorePopup});
+//global SAVEDATAHELPER_SetLevelEndNotification=function(type,title,description,imagePath) {
+SAVEDATAHELPER_ClearAllLevelEndNotifications();
+SAVEDATAHELPER_SetLevelEndNotification("aside","","",null,{winPopup,faceMeltPopup,musicChallengePopup,encorePopup});
+*/
+SAVEDATAHELPER_UnlockEntityAndCreatePopup("Platformer_EntityPacks_AtlasCrab");
+SAVEDATAHELPER_CelebrateAsideCompletion();
+} else if (0) {
+                SAVE_DATA.gameComplete = false;
+                SAVEDATAHELPER_CelebrateGameComplete();
+} else {
+                SAVEDATAHELPER_LockAllLevels();
+                SAVEDATAHELPER_LockAllEntities();
+                SAVEDATAHELPER_UnlockEntityAndCreatePopup("Platformer_EntityPacks_VicVolcano",this.name,"THE VOLCANO can now be used in the editor!  Stay away when it's shooting fire balls!");
+                SAVEDATAHELPER_UnlockEntityAndCreatePopup("Platformer_EntityPacks_GoombaCritterGuitar3",this.name,"THE POP-UP CRITTER can now be used in the editor!  Stay away from his sides or jump on his head to stun him, but be careful when he wakes up!");
+                SAVEDATAHELPER_UnlockEntityAndCreatePopup("Platformer_EntityPacks_SwayingTree",this.name,"The SWAYING TREE can now be used in the editor!  Use it cross over to new areas!");
+                SAVEDATAHELPER_UnlockEntityAndCreatePopup("Platformer_EntityPacks_MarshmallowTree",this.name,"The FLUFFY TREE can now be used in the editor!  Use it to climb to new heights or just listen to it's music");
+                SAVEDATAHELPER_UnlockEntityAndCreatePopup("Platformer_EntityPacks_AtlasCrab",this.name,"THE CRAB can now be used in the editor!  Go ahead and hitch a ride on his back!");
+                SAVEDATAHELPER_UnlockEntityAndCreatePopup("Platformer_EntityPacks_SlimeEyes",this.name,"THE SLIME can now be usd in the editor!  Bounce on him repeatedly to reach new heights!");
+if(1){
+                SAVEDATAHELPER_UnlockEntityAndCreatePopup("Platformer_EntityPacks_GoombaCritterGuitar",this.name,"THE DANGER CRITTER can now be used in the editor! He may sound like a nice guy, but don't get too close!");
+                SAVEDATAHELPER_UnlockEntityAndCreatePopup("Platformer_EntityPacks_VicEyesBG",this.name,"THE EYES can now be used in the editor!");
+                SAVEDATAHELPER_UnlockEntityAndCreatePopup("Platformer_EntityPacks_GoombaCritterGuitar2",this.name,"THE COOL CRITTER can now be used in the editor!");
+                SAVEDATAHELPER_UnlockEntityAndCreatePopup("Platformer_EntityPacks_VicCrackBG",this.name,"THE CRACK can now be used in the editor!");
+                SAVEDATAHELPER_UnlockEntityAndCreatePopup("Platformer_EntityPacks_PlanetStemFleur",this.name,"THE ECHO FLOWER can now be used in the editor!");
+                SAVEDATAHELPER_UnlockEntityAndCreatePopup("Platformer_EntityPacks_PlanetPainFleur",this.name,"THE DANGER FLOWER can now be used in the editor!");
+                SAVEDATAHELPER_UnlockEntityAndCreatePopup("Platformer_EntityPacks_SafeVine",this.name,"THE VINE can now be used in the editor!");
+                SAVEDATAHELPER_UnlockEntityAndCreatePopup("Platformer_EntityPacks_DangerVine",this.name,"THE DANGER VINE can now be used in the editor!");
+                SAVEDATAHELPER_UnlockEntityAndCreatePopup("Platformer_EntityPacks_FlareBuddyDangerCannon",this.name,"THE FLOWER CANNON can now be used in the editor!");
+                SAVEDATAHELPER_UnlockEntityAndCreatePopup("Platformer_EntityPacks_FlareBuddyCannon",this.name,"THE FRIENDLY FLOWER CANNON can now be used in the editor!");
+                SAVEDATAHELPER_UnlockEntityAndCreatePopup("Platformer_EntityPacks_PlanetFace",this.name,"THE SINGING PLANET can now be used in the editor!");
+                SAVEDATAHELPER_UnlockEntityAndCreatePopup("Platformer_EntityPacks_VicCloudBG",this.name,"THE CLOUD can now be used in the editor!");
+                SAVEDATAHELPER_UnlockEntityAndCreatePopup("Platformer_EntityPacks_VicStars",this.name,"THE STARS can no wbe used in the editor!");
+                SAVEDATAHELPER_UnlockEntityAndCreatePopup("Platformer_EntityPacks_ColinCrystalBridge",this.name,"THE CRYSTAL BRIDGE can now be used in the editor!");
+                SAVEDATAHELPER_UnlockEntityAndCreatePopup("Platformer_EntityPacks_ColinRockBG",this.name,"THE ROCK BACKGROUND can now be used in the editor!");
+                SAVEDATAHELPER_UnlockEntityAndCreatePopup("Platformer_EntityPacks_ColinCloudBG",this.name,"THE CLOUD BACKGROUND can now be used in the editor!");
+                SAVEDATAHELPER_UnlockEntityAndCreatePopup("Platformer_EntityPacks_ProximityMine",this.name,"THE PROXIMITY MINE can now be used in the editor!");
+                SAVEDATAHELPER_UnlockEntityAndCreatePopup("Platformer_EntityPacks_ColinGirder",this.name,"THE GIRDER can now be used in the editor!");
+                SAVEDATAHELPER_UnlockEntityAndCreatePopup("Platformer_EntityPacks_ColinTongueGrabber",this.name,"THE TONGUE can now be used in the editor!");
+                SAVEDATAHELPER_UnlockEntityAndCreatePopup("Platformer_EntityPacks_ColinRockGroundCombo",this.name,"THE ROCK can now be used in the editor!");
+                SAVEDATAHELPER_UnlockEntityAndCreatePopup("Platformer_EntityPacks_ColinRockGroundRound",this.name,"THE ROUND ROCK can now be used in the editor!");
+                SAVEDATAHELPER_UnlockEntityAndCreatePopup("Platformer_EntityPacks_ColinRockGroundSpike",this.name,"THE ROCK SPIKE can now be used in the editor!");
+                SAVEDATAHELPER_UnlockEntityAndCreatePopup("Platformer_EntityPacks_ColinSandDune",this.name,"THE SAND DUNE can now be used in the editor!");
+}
+}
+@@ replace
+					// install common row functions/data
+					for (i=0;?rows[i];i+=1) {
+						local t=rows[i];
+						t.draw=function(drawList,left,right,top,bottom,parent) {
+							local x=left;
+							local yinc=SW;
+							local y=top-yinc;
+							drawList.setColour(1,0,0,1);
+							y-=drawList.print(x,y,0,this.descText,yinc,TEXTALIGN_LEFT);
+							drawList.setColour(0,0,1,1);
+							y-=drawList.print(x,y,0,this.titleText,yinc,TEXTALIGN_LEFT);
+						};
+						t.update=function(msElapsed,parent) {
+						};
+					}
+					local settings=GENERICSCROLLINGSELECTABLE_DEFAULT_CONSTANTS();
+					settings.ELEMENT_HEIGHT=SW*3;
+					RunGenericScrollingSelectableMenuProcess(SW*2*2*8,SW*2*2*(2+2),"Grief Menu","good grief!",rows,settings);
+				}else if(1){
+					local popup=MakeCreditsPopupTable();
+					local proc = GameSystem.runProcess("Platformer_PopupProcess");
+					proc.configure({popup});
+					local faceMeltPopup={
+						width = SW * 2.0*2.0 * 9.0,
+						titleTable = {
+							text = _("Extras Added"),
+						},
+						bodyTable={
+							{
+								type="text",
+								text=_("Death mode challenges added! Warning: these will melt your face!"),
+							},
+						},
+						buttonTable = {
+							{
+								text = _("Ok"),
+								button = JOYSTICK0_ACCEPT,
+								data = {}
+							}
+						}
+					};
+					local musicChallengePopup={
+						width = SW * 2.0*2.0 * 9.0,
+						titleTable = {
+							text = _("Extras Added"),
+						},
+						bodyTable={
+							{
+								type="text",
+								text=_("Beat School levels added! It's a great way to learn to make beats."),
+							},
+						},
+						buttonTable = {
+							{
+								text = _("Ok"),
+								button = JOYSTICK0_ACCEPT,
+								data = {}
+							}
+						}
+					};
+					local encorePopup={
+						width = SW * 2.0*2.0 * 9.0,
+						titleTable = {
+							text = _("Encore"),
+						},
+						bodyTable={
+							{
+								type="text",
+								text=_("Continue your musical journey in the community where others like you are creating and playing levels."),
+							},
+						},
+						buttonTable = {
+							{
+								text = _("Ok"),
+								button = JOYSTICK0_ACCEPT,
+								data = {}
+							}
+						}
+					};
+					local winPopup={
+						width = SW * 2.0*2.0 * 9.0,
+						titleTable = {
+							text = _("Complete"),
+						},
+						bodyTable={
+							{
+								type="text",
+								text=_("You've completed all the levels!"),
+							},
+						},
+						buttonTable = {
+							{
+								text = _("Ok"),
+								button = JOYSTICK0_ACCEPT,
+								data = {},
+							}
+						}
+					};
+					proc.configure({winPopup,faceMeltPopup,musicChallengePopup,encorePopup});
+					//global SAVEDATAHELPER_SetLevelEndNotification=function(type,title,description,imagePath) {
+					//SAVEDATAHELPER_ClearAllLevelEndNotifications();
+					//SAVEDATAHELPER_SetLevelEndNotification("aside","","",null,{winPopup,faceMeltPopup,musicChallengePopup,encorePopup});
+					
+					//SAVEDATAHELPER_UnlockEntityAndCreatePopup("Platformer_EntityPacks_AtlasCrab");
+					//SAVEDATAHELPER_CelebrateAsideCompletion();
+				} else if (0) {
+					SAVE_DATA.gameComplete = false;
+					SAVEDATAHELPER_CelebrateGameComplete();
+				} else {
+					SAVEDATAHELPER_LockAllLevels();
+					SAVEDATAHELPER_LockAllEntities();
+					SAVEDATAHELPER_UnlockEntityAndCreatePopup("Platformer_EntityPacks_VicVolcano",this.name,"THE VOLCANO can now be used in the editor!  Stay away when it's shooting fire balls!");
+					SAVEDATAHELPER_UnlockEntityAndCreatePopup("Platformer_EntityPacks_GoombaCritterGuitar3",this.name,"THE POP-UP CRITTER can now be used in the editor!  Stay away from his sides or jump on his head to stun him, but be careful when he wakes up!");
+					SAVEDATAHELPER_UnlockEntityAndCreatePopup("Platformer_EntityPacks_SwayingTree",this.name,"The SWAYING TREE can now be used in the editor!  Use it cross over to new areas!");
+					SAVEDATAHELPER_UnlockEntityAndCreatePopup("Platformer_EntityPacks_MarshmallowTree",this.name,"The FLUFFY TREE can now be used in the editor!  Use it to climb to new heights or just listen to it's music");
+					SAVEDATAHELPER_UnlockEntityAndCreatePopup("Platformer_EntityPacks_AtlasCrab",this.name,"THE CRAB can now be used in the editor!  Go ahead and hitch a ride on his back!");
+					SAVEDATAHELPER_UnlockEntityAndCreatePopup("Platformer_EntityPacks_SlimeEyes",this.name,"THE SLIME can now be usd in the editor!  Bounce on him repeatedly to reach new heights!");
+					if(1){
+						SAVEDATAHELPER_UnlockEntityAndCreatePopup("Platformer_EntityPacks_GoombaCritterGuitar",this.name,"THE DANGER CRITTER can now be used in the editor! He may sound like a nice guy, but don't get too close!");
+						SAVEDATAHELPER_UnlockEntityAndCreatePopup("Platformer_EntityPacks_VicEyesBG",this.name,"THE EYES can now be used in the editor!");
+						SAVEDATAHELPER_UnlockEntityAndCreatePopup("Platformer_EntityPacks_GoombaCritterGuitar2",this.name,"THE COOL CRITTER can now be used in the editor!");
+						SAVEDATAHELPER_UnlockEntityAndCreatePopup("Platformer_EntityPacks_VicCrackBG",this.name,"THE CRACK can now be used in the editor!");
+						SAVEDATAHELPER_UnlockEntityAndCreatePopup("Platformer_EntityPacks_PlanetStemFleur",this.name,"THE ECHO FLOWER can now be used in the editor!");
+						SAVEDATAHELPER_UnlockEntityAndCreatePopup("Platformer_EntityPacks_PlanetPainFleur",this.name,"THE DANGER FLOWER can now be used in the editor!");
+						SAVEDATAHELPER_UnlockEntityAndCreatePopup("Platformer_EntityPacks_SafeVine",this.name,"THE VINE can now be used in the editor!");
+						SAVEDATAHELPER_UnlockEntityAndCreatePopup("Platformer_EntityPacks_DangerVine",this.name,"THE DANGER VINE can now be used in the editor!");
+						SAVEDATAHELPER_UnlockEntityAndCreatePopup("Platformer_EntityPacks_FlareBuddyDangerCannon",this.name,"THE FLOWER CANNON can now be used in the editor!");
+						SAVEDATAHELPER_UnlockEntityAndCreatePopup("Platformer_EntityPacks_FlareBuddyCannon",this.name,"THE FRIENDLY FLOWER CANNON can now be used in the editor!");
+						SAVEDATAHELPER_UnlockEntityAndCreatePopup("Platformer_EntityPacks_PlanetFace",this.name,"THE SINGING PLANET can now be used in the editor!");
+						SAVEDATAHELPER_UnlockEntityAndCreatePopup("Platformer_EntityPacks_VicCloudBG",this.name,"THE CLOUD can now be used in the editor!");
+						SAVEDATAHELPER_UnlockEntityAndCreatePopup("Platformer_EntityPacks_VicStars",this.name,"THE STARS can no wbe used in the editor!");
+						SAVEDATAHELPER_UnlockEntityAndCreatePopup("Platformer_EntityPacks_ColinCrystalBridge",this.name,"THE CRYSTAL BRIDGE can now be used in the editor!");
+						SAVEDATAHELPER_UnlockEntityAndCreatePopup("Platformer_EntityPacks_ColinRockBG",this.name,"THE ROCK BACKGROUND can now be used in the editor!");
+						SAVEDATAHELPER_UnlockEntityAndCreatePopup("Platformer_EntityPacks_ColinCloudBG",this.name,"THE CLOUD BACKGROUND can now be used in the editor!");
+						SAVEDATAHELPER_UnlockEntityAndCreatePopup("Platformer_EntityPacks_ProximityMine",this.name,"THE PROXIMITY MINE can now be used in the editor!");
+						SAVEDATAHELPER_UnlockEntityAndCreatePopup("Platformer_EntityPacks_ColinGirder",this.name,"THE GIRDER can now be used in the editor!");
+						SAVEDATAHELPER_UnlockEntityAndCreatePopup("Platformer_EntityPacks_ColinTongueGrabber",this.name,"THE TONGUE can now be used in the editor!");
+						SAVEDATAHELPER_UnlockEntityAndCreatePopup("Platformer_EntityPacks_ColinRockGroundCombo",this.name,"THE ROCK can now be used in the editor!");
+						SAVEDATAHELPER_UnlockEntityAndCreatePopup("Platformer_EntityPacks_ColinRockGroundRound",this.name,"THE ROUND ROCK can now be used in the editor!");
+						SAVEDATAHELPER_UnlockEntityAndCreatePopup("Platformer_EntityPacks_ColinRockGroundSpike",this.name,"THE ROCK SPIKE can now be used in the editor!");
+						SAVEDATAHELPER_UnlockEntityAndCreatePopup("Platformer_EntityPacks_ColinSandDune",this.name,"THE SAND DUNE can now be used in the editor!");
+					}
+				}
+@@ end
+

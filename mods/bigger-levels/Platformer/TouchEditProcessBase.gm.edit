@@ -1,0 +1,21 @@
+# Twice the room in the level editor: up to 600 screens (300 normally), a global object budget of 200 (100
+# normally) and 150 objects selected at once (75 normally). The limit on how full one screen can be is left
+# as it is, as that one keeps the game running smoothly. The limits are there for the console's memory and
+# speed: very big levels may load slowly or stutter, and may not open in an editor without this mod.
+@@ find
+global MAX_SCREENS = 300;
+@@ replace
+global MAX_SCREENS = 600;
+@@ end
+
+@@ find
+global GLOBAL_COST_LIMIT = 100.0;
+@@ replace
+global GLOBAL_COST_LIMIT = 200.0;
+@@ end
+
+@@ find
+this.MAX_SELECTED_ENTITIES = 75;
+@@ replace
+this.MAX_SELECTED_ENTITIES = 150;
+@@ end

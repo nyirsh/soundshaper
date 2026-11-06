@@ -1,0 +1,34 @@
+# Four of the developers' animation viewers, as a section of their own in the editor's Objects page. They
+# show art the game never uses (from the SchemeMockUp folder): select one in the editor, then R1 and L1
+# step through its animations or pictures.
+@@ before any-indent
+{
+    sectionName=_("Basic Objects"),
+@@ insert
+{
+    sectionName="Unused test art",
+    albumName="Unused test art",
+    items={
+        {
+            label="Beck",
+            type="createEntity",
+            entityType="SchemeMockUp_BeckAnimTestEntity",
+        },
+        {
+            label="Anims",
+            type="createEntity",
+            entityType="SchemeMockUp_MultiAnimTestEntity",
+        },
+        {
+            label="PNGs",
+            type="createEntity",
+            entityType="SchemeMockUp_MultiPNGTestEntity",
+        },
+        {
+            label="Pixel",
+            type="createEntity",
+            entityType="SchemeMockUp_PixelAnimTestEntity",
+        },
+    },
+},
+@@ end
