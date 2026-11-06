@@ -285,11 +285,14 @@ int edits_apply(buf *file, const edit_list *list, char *err, size_t err_len)
     buf work = { 0 }, find = { 0 }, text = { 0 };
     if (buf_copy(&work, file) < 0) goto memory;
 
-    /* A file whose every line break is \r\n is edited with \n ones, and made \r\n again */
+    /*
+     * A file whose line breaks are mostly \r\n is edited with \n ones, and made \r\n again, all of them: some of the game's scripts
+     * mix in a few \n ones, which would otherwise keep edits of several lines from matching. The game reads both alike.
+     */
     size_t lf = 0, crlf = 0;
     for (size_t i = 0; i < work.len; i++)
         if (work.data[i] == '\n') { lf++; if (i && work.data[i - 1] == '\r') crlf++; }
-    int windows = lf > 0 && lf == crlf;
+    int windows = crlf > 0 && crlf * 2 >= lf;
     if (windows) {
         size_t o = 0;
         for (size_t i = 0; i < work.len; i++)

@@ -18,7 +18,7 @@
  * find must be in the file exactly once. "@@ find any-indent" (and "@@ after any-indent", "@@ before any-indent") ignores spaces and
  * tabs at the start of lines when finding it, and what is written is indented relative to the text to find as written, from where
  * that text is in the file; without it, everything is matched and written exactly. Outside blocks, lines that are empty or start with #
- * are comments. Line breaks are made to match the file's.
+ * are comments. Line breaks are made to match the file's; a file with mostly \r\n ones is written back with \r\n ones throughout.
  */
 typedef enum { EDIT_REPLACE, EDIT_AFTER, EDIT_BEFORE } edit_kind;
 

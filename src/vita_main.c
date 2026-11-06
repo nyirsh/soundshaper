@@ -585,9 +585,74 @@ static void remove_installed(const char *id)
         say_in(TEXT, "Nothing of SoundShaper's was installed.");
 }
 
+/*
+ * rePatch shows the game's rePatch folder over any later mount of its patch folder, SoundShaper's included, so reading the game's
+ * archives would read SoundShaper's own instead. Its overlay works file by file, so with SoundShaper's archive set aside (renamed),
+ * the game's own shows through again.
+ */
+#define SET_ASIDE_SUFFIX ".soundshaper-old"
+enum
+{
+    STASH_SET_ASIDE, /* SoundShaper's archives renamed out of the way */
+    STASH_RESTORE,   /* back, where nothing has taken their place */
+    STASH_DISCARD    /* deleted, as a new install has taken their place */
+};
+
+static int stash(const char *folder, const char *relative, int depth, int action)
+{
+    char path[512];
+    snprintf(path, sizeof(path), relative[0] ? "%s/%s" : "%s%s", folder, relative);
+    DIR *dir = opendir(path);
+    if (!dir)
+        return 0;
+    struct dirent *d;
+    int count = 0;
+    while ((d = readdir(dir)))
+    {
+        if (d->d_name[0] == '.')
+            continue;
+        char child[512], full[512], other[540];
+        snprintf(child, sizeof(child), relative[0] ? "%s/%s" : "%s%s", relative, d->d_name);
+        snprintf(full, sizeof(full), "%s/%s", folder, child);
+        struct stat st;
+        if (stat(full, &st) != 0)
+            continue;
+        if (S_ISDIR(st.st_mode))
+        {
+            if (depth > 0)
+                count += stash(folder, child, depth - 1, action);
+            continue;
+        }
+        size_t n = strlen(full), suffix = strlen(SET_ASIDE_SUFFIX);
+        int set_aside = n > suffix && strcmp(full + n - suffix, SET_ASIDE_SUFFIX) == 0;
+        if (action == STASH_SET_ASIDE)
+        {
+            if (set_aside || (strcmp(d->d_name, PATCH_NAME) != 0 && strcmp(d->d_name, BASE_NAME) != 0) || !is_ours(full))
+                continue;
+            snprintf(other, sizeof(other), "%s" SET_ASIDE_SUFFIX, full);
+            remove(other);
+            if (rename(full, other) == 0)
+                count++;
+        }
+        else if (set_aside)
+        {
+            snprintf(other, sizeof(other), "%.*s", (int)(n - suffix), full);
+            if (action == STASH_DISCARD)
+                count += remove(full) == 0;
+            else if (!exists(other))
+                count += rename(full, other) == 0;
+        }
+    }
+    closedir(dir);
+    return count;
+}
+
 static void install(void)
 {
     const char *id = game_id();
+    char repatch_folder[128];
+    int stashed = 0, replaced = 0;
+    snprintf(repatch_folder, sizeof(repatch_folder), "ux0:rePatch/%s", id);
     char app[128], patch[128], merged[16] = {0}, app_point[16] = {0}, patch_point[16] = {0};
     char base_rel[256] = "", patch_rel[256] = "", base_file[512], patch_file[512], out[512], tmp[520], list[128], err[512];
     psarc base, patch_archive;
@@ -616,6 +681,12 @@ static void install(void)
         finish(TASK_DONE, "Done");
         goto done;
     }
+
+    /* An install cut short may have left its archive set aside: back first; then out of the way of reading the game's own */
+    stash(repatch_folder, "", 2, STASH_RESTORE);
+    if (stash(repatch_folder, "", 2, STASH_SET_ASIDE))
+        say_in(TEXT, "Setting the installed mods aside, to read the game's own files");
+    stashed = 1;
 
     /* Both at once, which shows the patch's files over the game's; or each on its own */
     const char *base_point = 0, *patch_point_used = 0;
@@ -688,6 +759,7 @@ static void install(void)
     {
         /* Every chosen mod was skipped: nothing of theirs is installed */
         remove_installed(id);
+        replaced = 1;
         finish(TASK_FAILED, "No mod could be applied: the game plays as it is.");
         goto done;
     }
@@ -698,6 +770,7 @@ static void install(void)
         remove(tmp);
         goto done;
     }
+    replaced = 1;
     if (mods_write_installed(list, mods, mod_count) < 0)
         say_in(BAD, "mods.txt could not be written.");
     {
@@ -717,6 +790,9 @@ done:
         sceAppMgrUmount(app_point);
     if (patch_point[0])
         sceAppMgrUmount(patch_point);
+    /* What was set aside goes once something has taken its place, else it is back as it was */
+    if (stashed)
+        stash(repatch_folder, "", 2, replaced ? STASH_DISCARD : STASH_RESTORE);
     /* What is installed now, keeping the choice: a mod that was skipped stays chosen, so START can install it once it is fixed */
     load_mods(1);
 }

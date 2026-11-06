@@ -319,7 +319,7 @@ int mods_build(const char *root, mod_info *mods, int count, const psarc *base, c
     for (int m = 0; m < count; m++) mods[m].applied = 0;
 
     if (psarc_find(patch, MODS_MARKER) >= 0) {
-        snprintf(err, err_len, "the patch archive read is one this made, not the game's: it has to be read without rePatch");
+        snprintf(err, err_len, "the game's own archive could not be read: rePatch still shows SoundShaper's in its place");
         return -1;
     }
     buf_set(&marker, "Made by SoundShaper, from these mods:\n", 38);
