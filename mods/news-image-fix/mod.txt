@@ -1,0 +1,2 @@
+News image fix
+Draws the news image with this.customTexture, and takes it from vitaImage.

@@ -1,0 +1,801 @@
+#include <psp2/appmgr.h>
+#include <psp2/ctrl.h>
+#include <psp2/io/stat.h>
+#include <vita2d.h>
+
+#include <dirent.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+
+#include "mods.h"
+#include "text.h"
+
+#define MODS_ROOT "ux0:data/soundshaper"
+#define BASE_NAME "game_data.psarc"
+#define PATCH_NAME "patch_data001.psarc"
+#define INSTALLED_NAME "mods.txt"
+
+#define SS_USA_TITLEID "PCSA00003"
+#define SS_EU_TITLEID "PCSF00076"
+#define SS_ASIA_TITLEID "PCSD00027"
+#define SS_JP_TITLEID "PCSC00024"
+
+static const struct
+{
+    const char *id, *region;
+} TITLES[] = {
+    {SS_USA_TITLEID, "USA"},
+    {SS_EU_TITLEID, "Europe"},
+    {SS_ASIA_TITLEID, "Asia"},
+    {SS_JP_TITLEID, "Japan"},
+};
+#define TITLE_COUNT (int)(sizeof(TITLES) / sizeof(TITLES[0]))
+
+#define BACKGROUND RGBA8(214, 195, 159, 255)
+#define TEXT RGBA8(75, 58, 52, 255)
+#define MUTED RGBA8(148, 130, 125, 255)
+#define SELECTION RGBA8(75, 58, 52, 255)
+#define SELECTED_TEXT BACKGROUND
+#define SELECTED_FOLDER RGBA8(168, 150, 120, 255)
+#define GOOD RGBA8(40, 125, 145, 255)
+#define BAD RGBA8(218, 87, 81, 255)
+#define CHANGED RGBA8(150, 118, 25, 255)
+
+static int exists(const char *path)
+{
+    struct stat st;
+    return stat(path, &st) == 0;
+}
+
+/* ---- The copies of the game ---- */
+
+static int installed_titles[TITLE_COUNT], title_count, current = -1;
+static int choosing, chooser_selected;
+
+static const char *game_id(void) { return TITLES[installed_titles[current]].id; }
+
+static void installed_list_path(const char *id, char *out, size_t len)
+{
+    snprintf(out, len, "ux0:rePatch/%s/" INSTALLED_NAME, id);
+}
+
+static void find_games(void)
+{
+    title_count = 0;
+    for (int i = 0; i < TITLE_COUNT; i++)
+    {
+        char path[64];
+        snprintf(path, sizeof(path), "ux0:app/%s", TITLES[i].id);
+        if (exists(path))
+            installed_titles[title_count++] = i;
+    }
+}
+
+/* ---- The mods ---- */
+
+static mod_info *mods;
+static int mod_count, selected, scroll;
+static int missing_installed; /* mods mods.txt names whose folders are gone */
+
+/* Whether the choice differs from what is installed */
+static int changed(void)
+{
+    if (missing_installed)
+        return 1;
+    for (int i = 0; i < mod_count; i++)
+        if (mods[i].enabled != mods[i].installed)
+            return 1;
+    return 0;
+}
+
+static void say_in(unsigned color, const char *message);
+
+/* The mods, chosen as the current game has them installed; or, with keep_choice, as they were chosen */
+static void load_mods(int keep_choice)
+{
+    /* What was chosen, by folder, to keep across reading the folder again */
+    char **chosen = 0;
+    int chosen_count = 0;
+    if (keep_choice)
+    {
+        chosen = calloc(mod_count ? mod_count : 1, sizeof(char *));
+        for (int i = 0; chosen && i < mod_count; i++)
+            if (mods[i].enabled)
+                chosen[chosen_count++] = strdup(mods[i].folder);
+    }
+
+    free(mods);
+    mods = 0;
+    mods_list(MODS_ROOT, &mods, &mod_count);
+    missing_installed = 0;
+    if (current >= 0)
+    {
+        char path[128], missing[512];
+        installed_list_path(game_id(), path, sizeof(path));
+        missing_installed = mods_read_installed(path, mods, mod_count, missing, sizeof(missing));
+        if (missing_installed && !keep_choice)
+        {
+            char message[200];
+            snprintf(message, sizeof(message), "Installed, but no longer in %s: %s. START removes %s.", MODS_ROOT,
+                     strtok(missing, "\n"), missing_installed == 1 ? "it" : "them");
+            say_in(CHANGED, message);
+        }
+    }
+    if (keep_choice)
+    {
+        for (int i = 0; i < mod_count; i++)
+        {
+            mods[i].enabled = 0;
+            for (int k = 0; k < chosen_count; k++)
+                if (strcmp(chosen[k], mods[i].folder) == 0)
+                    mods[i].enabled = 1;
+        }
+        for (int k = 0; k < chosen_count; k++)
+            free(chosen[k]);
+    }
+    free(chosen);
+    if (selected >= mod_count)
+        selected = mod_count ? mod_count - 1 : 0;
+}
+
+/* ---- The screen ---- */
+
+/* The bar at the bottom of the screen (544 high), and what is drawn in it */
+#define BAR_Y 509
+#define BAR RGBA8(75, 58, 52, 255)
+#define BAR_TEXT BACKGROUND
+
+/* Notes on the main screen, such as installed mods that are gone */
+#define LOG_LINES 8
+#define LOG_Y 350
+static char log_lines[LOG_LINES][160];
+static unsigned log_colors[LOG_LINES];
+
+/* The install screen: what it does, line by line, and how it ended */
+#define TASK_LINES 64
+#define TASK_VISIBLE 11
+#define TASK_SIZE 18
+#define STATUS_SIZE 21
+/* The middle of the status line under the install's lines */
+#define STATUS_MIDDLE 474
+enum
+{
+    TASK_RUNNING,
+    TASK_DONE,
+    TASK_WARNING,
+    TASK_FAILED
+};
+static char task_lines[TASK_LINES][160];
+static unsigned task_colors[TASK_LINES];
+static int task_open, task_state, task_count;
+static char task_status[160];
+
+/* A control in the bar: up to two buttons, drawn as the Vita marks them, then what they do */
+typedef enum
+{
+    GLYPH_NONE,
+    GLYPH_CROSS,
+    GLYPH_CIRCLE,
+    GLYPH_SQUARE,
+    GLYPH_DPAD,
+    GLYPH_STICK,
+    GLYPH_START,
+    GLYPH_SELECT
+} glyph;
+typedef struct
+{
+    glyph button, also;
+    const char *label;
+} hint;
+
+/* The middle of the bar, which its buttons and their labels are centred on */
+#define BAR_MIDDLE (BAR_Y + (544 - BAR_Y) / 2)
+
+/* START and SELECT are their names on a key cap, in this size */
+#define KEY_SIZE 13
+/* The bars' labels, in this size */
+#define BAR_SIZE 18
+
+static const char *key_name(glyph g) { return g == GLYPH_START ? "START" : "SELECT"; }
+
+static int key_width(glyph g) { return text_width(KEY_SIZE, key_name(g)) + 14; }
+
+/* How much room a button takes in the bar */
+static int glyph_width(glyph g)
+{
+    return g == GLYPH_START || g == GLYPH_SELECT ? key_width(g) + 8 : 22;
+}
+
+/* A button's symbol in a 16-pixel square at x, y, in colour c over the colour under it */
+static void draw_glyph(int x, int y, glyph g, unsigned c, unsigned under)
+{
+    if (g == GLYPH_START || g == GLYPH_SELECT)
+    {
+        /* Its name, in the colour under it, on a key cap with rounded corners */
+        int w = key_width(g), h = 20, top = y + 8 - h / 2;
+        vita2d_draw_rectangle(x + 2, top, w - 4, h, c);
+        vita2d_draw_rectangle(x, top + 2, w, h - 4, c);
+        vita2d_draw_rectangle(x + 1, top + 1, w - 2, h - 2, c);
+        text_draw(x + 7, text_centred_baseline(y + 8, KEY_SIZE), under, KEY_SIZE, key_name(g));
+    }
+    else if (g == GLYPH_CROSS)
+    {
+        for (int i = 0; i < 13; i++)
+        {
+            vita2d_draw_rectangle(x + 1 + i, y + 1 + i, 2, 2, c);
+            vita2d_draw_rectangle(x + 13 - i, y + 1 + i, 2, 2, c);
+        }
+    }
+    else if (g == GLYPH_CIRCLE)
+    {
+        vita2d_draw_fill_circle(x + 8, y + 8, 7, c);
+        vita2d_draw_fill_circle(x + 8, y + 8, 5, under);
+    }
+    else if (g == GLYPH_SQUARE)
+    {
+        vita2d_draw_rectangle(x + 2, y + 2, 12, 2, c);
+        vita2d_draw_rectangle(x + 2, y + 12, 12, 2, c);
+        vita2d_draw_rectangle(x + 2, y + 2, 2, 12, c);
+        vita2d_draw_rectangle(x + 12, y + 2, 2, 12, c);
+    }
+    else if (g == GLYPH_DPAD)
+    {
+        vita2d_draw_rectangle(x + 6, y + 1, 4, 14, c);
+        vita2d_draw_rectangle(x + 1, y + 6, 14, 4, c);
+    }
+    else if (g == GLYPH_STICK)
+    {
+        vita2d_draw_fill_circle(x + 8, y + 8, 7, c);
+        vita2d_draw_fill_circle(x + 8, y + 8, 5, under);
+        vita2d_draw_fill_circle(x + 8, y + 8, 3, c);
+    }
+}
+
+/* The bar at the bottom: each control's button, then what it does */
+static void draw_bar(const hint *hints, int count)
+{
+    vita2d_draw_rectangle(0, BAR_Y, 960, 544 - BAR_Y, BAR);
+    int x = 28;
+    for (int i = 0; i < count; i++)
+    {
+        glyph buttons[2] = {hints[i].button, hints[i].also};
+        for (int b = 0; b < 2; b++)
+        {
+            if (buttons[b] == GLYPH_NONE)
+                continue;
+            draw_glyph(x, BAR_MIDDLE - 8, buttons[b], BAR_TEXT, BAR);
+            x += glyph_width(buttons[b]);
+        }
+        text_draw(x, text_centred_baseline(BAR_MIDDLE, BAR_SIZE), BAR_TEXT, BAR_SIZE, hints[i].label);
+        x += text_width(BAR_SIZE, hints[i].label) + 34;
+    }
+}
+
+/* A rectangle with rounded corners */
+static void draw_card(int x, int y, int w, int h, unsigned c)
+{
+    const int r = 10;
+    vita2d_draw_rectangle(x + r, y, w - 2 * r, h, c);
+    vita2d_draw_rectangle(x, y + r, w, h - 2 * r, c);
+    vita2d_draw_fill_circle(x + r, y + r, r, c);
+    vita2d_draw_fill_circle(x + w - r, y + r, r, c);
+    vita2d_draw_fill_circle(x + r, y + h - r, r, c);
+    vita2d_draw_fill_circle(x + w - r, y + h - r, r, c);
+}
+
+/* How an install ended, as a mark in an 18-pixel square at x, y: a tick, a cross, an exclamation mark, or > while it runs */
+static void draw_mark(int x, int y, int state, unsigned c)
+{
+    if (state == TASK_DONE)
+    {
+        for (int i = 0; i < 6; i++)
+            vita2d_draw_rectangle(x + i, y + 8 + i, 3, 3, c);
+        for (int i = 0; i < 13; i++)
+            vita2d_draw_rectangle(x + 5 + i, y + 13 - i, 3, 3, c);
+    }
+    else if (state == TASK_FAILED)
+    {
+        for (int i = 0; i < 15; i++)
+        {
+            vita2d_draw_rectangle(x + i, y + i, 3, 3, c);
+            vita2d_draw_rectangle(x + 14 - i, y + i, 3, 3, c);
+        }
+    }
+    else if (state == TASK_WARNING)
+    {
+        vita2d_draw_rectangle(x + 7, y, 4, 11, c);
+        vita2d_draw_rectangle(x + 7, y + 14, 4, 4, c);
+    }
+    else
+    {
+        text_draw(x + 2, text_centred_baseline(y + 9, STATUS_SIZE), c, STATUS_SIZE, ">");
+    }
+}
+
+static void draw_header(void)
+{
+    text_draw(30, 40, TEXT, 26, "SoundShaper");
+    if (current >= 0 && !choosing)
+    {
+        text_drawf(30, 72, TEXT, 20, "Game Version: %s (%s)", TITLES[installed_titles[current]].region, game_id());
+        /* Which of the copies found this is, at the right of the same row */
+        char counter[16];
+        snprintf(counter, sizeof(counter), "%d/%d", current + 1, title_count);
+        text_draw(930 - text_width(20, counter), 72, MUTED, 20, counter);
+    }
+}
+
+static void draw_task(void)
+{
+    text_draw(30, 116, TEXT, 23, "Installing mods");
+    draw_card(28, 135, 904, 306, RGBA8(199, 179, 142, 255));
+    int first = task_count > TASK_VISIBLE ? task_count - TASK_VISIBLE : 0;
+    for (int i = first; i < task_count; i++)
+        text_draw(48, 163 + (i - first) * 26, task_colors[i], TASK_SIZE, task_lines[i]);
+
+    unsigned tone = task_state == TASK_DONE ? GOOD : task_state == TASK_FAILED ? BAD
+                                                 : task_state == TASK_WARNING  ? CHANGED
+                                                                               : TEXT;
+    draw_mark(30, STATUS_MIDDLE - 9, task_state, tone);
+    text_draw(60, text_centred_baseline(STATUS_MIDDLE, STATUS_SIZE), tone, STATUS_SIZE, task_status);
+
+    static const hint waiting = {GLYPH_NONE, GLYPH_NONE, "Please wait and keep your Vita turned on."};
+    static const hint back = {GLYPH_CIRCLE, GLYPH_NONE, "Back"};
+    draw_bar(task_state == TASK_RUNNING ? &waiting : &back, 1);
+}
+
+static void draw(void)
+{
+    vita2d_start_drawing();
+    vita2d_clear_screen();
+    draw_header();
+
+    if (task_open)
+    {
+        draw_task();
+    }
+    else if (title_count == 0)
+    {
+        text_draw(30, 90, BAD, 20, "Sound Shapes is not installed.");
+        text_draw(30, 116, MUTED, 17,
+                  "Looked for " SS_USA_TITLEID ", " SS_EU_TITLEID ", " SS_ASIA_TITLEID " and " SS_JP_TITLEID " in ux0:app.");
+        draw_bar(0, 0);
+    }
+    else if (choosing)
+    {
+        text_draw(30, 80, TEXT, 20, "Which copy of Sound Shapes?");
+        for (int i = 0; i < title_count; i++)
+        {
+            const char *id = TITLES[installed_titles[i]].id;
+            char path[128];
+            installed_list_path(id, path, sizeof(path));
+            if (i == chooser_selected)
+                vita2d_draw_rectangle(22, 116 + i * 28 - 20, 916, 27, SELECTION);
+            text_drawf(30, 116 + i * 28, i == chooser_selected ? SELECTED_TEXT : TEXT, 20, "%s (%s)%s",
+                       TITLES[installed_titles[i]].region, id, exists(path) ? "   mods installed" : "");
+        }
+        static const hint chooser[] = {{GLYPH_DPAD, GLYPH_STICK, "Choose"}, {GLYPH_CROSS, GLYPH_NONE, "Toggle"}};
+        draw_bar(chooser, 2);
+    }
+    else
+    {
+        int y = 108;
+        if (mod_count == 0)
+            text_draw(30, y, MUTED, 20, "No mods: put each in a folder of its own in " MODS_ROOT "/");
+        for (int i = scroll; i < mod_count && i < scroll + 9; i++, y += 26)
+        {
+            const mod_info *m = &mods[i];
+            if (i == selected)
+                vita2d_draw_rectangle(22, y - 20, 916, 26, SELECTION);
+            unsigned color = i == selected ? SELECTED_TEXT : TEXT;
+            text_drawf(30, y, color, 20, "%s %s", m->enabled ? "[x]" : "[  ]", m->title);
+            /* Its folder, at the right, when its name is not that already: taupe, or a dimmed beige on the bar */
+            if (strcmp(m->title, m->folder) != 0)
+                text_draw(930 - text_width(16, m->folder), y, i == selected ? SELECTED_FOLDER : MUTED, 16, m->folder);
+        }
+        for (int i = 0; i < LOG_LINES; i++)
+            if (log_lines[i][0])
+                text_draw(30, LOG_Y + i * 19, log_colors[i], 16, log_lines[i]);
+
+        /* Install only when the choice differs from what is installed */
+        hint hints[5];
+        int n = 0;
+        if (mod_count)
+        {
+            hints[n++] = (hint){GLYPH_DPAD, GLYPH_STICK, "Choose"};
+            hints[n++] = (hint){GLYPH_CROSS, GLYPH_NONE, "Toggle"};
+        }
+        if (title_count > 1)
+            hints[n++] = (hint){GLYPH_SQUARE, GLYPH_NONE, "Change Game"};
+        hints[n++] = (hint){GLYPH_SELECT, GLYPH_NONE, "Refresh"};
+        if (changed())
+            hints[n++] = (hint){GLYPH_START, GLYPH_NONE, "Install"};
+        draw_bar(hints, n);
+    }
+
+    vita2d_end_drawing();
+    vita2d_swap_buffers();
+}
+
+/* A line: in the install screen's list while it is open, else in the main screen's notes */
+static void say_in(unsigned color, const char *message)
+{
+    if (task_open)
+    {
+        if (task_count == TASK_LINES)
+        {
+            memmove(task_lines, task_lines + 1, sizeof(task_lines[0]) * (TASK_LINES - 1));
+            memmove(task_colors, task_colors + 1, sizeof(task_colors[0]) * (TASK_LINES - 1));
+            task_count--;
+        }
+        snprintf(task_lines[task_count], sizeof(task_lines[0]), "%s", message);
+        task_colors[task_count++] = color;
+    }
+    else
+    {
+        memmove(log_lines, log_lines + 1, sizeof(log_lines[0]) * (LOG_LINES - 1));
+        memmove(log_colors, log_colors + 1, sizeof(log_colors[0]) * (LOG_LINES - 1));
+        snprintf(log_lines[LOG_LINES - 1], sizeof(log_lines[0]), "%s", message);
+        log_colors[LOG_LINES - 1] = color;
+    }
+    draw();
+}
+
+static void say(void *ctx, const char *message)
+{
+    (void)ctx;
+    unsigned color = strncmp(message, "Skipped", 7) == 0 ? BAD : TEXT;
+    /* Progress replaces the line before it, rather than filling the screen */
+    if (task_open && task_count && strncmp(message, "Progress:", 9) == 0 && strncmp(task_lines[task_count - 1], "Progress:", 9) == 0)
+    {
+        snprintf(task_lines[task_count - 1], sizeof(task_lines[0]), "%s", message);
+        draw();
+        return;
+    }
+    say_in(color, message);
+}
+
+/* How the install ended, shown under its lines */
+static void finish(int state, const char *status)
+{
+    task_state = state;
+    snprintf(task_status, sizeof(task_status), "%s", status);
+    draw();
+}
+
+/* ---- Installing ---- */
+
+/* Where in a folder an archive is (its path relative to the folder), looking a few folders deep */
+static int find_archive(const char *folder, const char *relative, const char *name, char *found, size_t found_len, int depth)
+{
+    char path[512];
+    snprintf(path, sizeof(path), relative[0] ? "%s/%s" : "%s%s", folder, relative);
+    DIR *dir = opendir(path);
+    if (!dir)
+        return -1;
+    struct dirent *d;
+    int result = -1;
+    while (result < 0 && (d = readdir(dir)))
+    {
+        if (d->d_name[0] == '.')
+            continue;
+        char child[512], full[512];
+        snprintf(child, sizeof(child), relative[0] ? "%s/%s" : "%s%s", relative, d->d_name);
+        snprintf(full, sizeof(full), "%s/%s", folder, child);
+        if (strcmp(d->d_name, name) == 0)
+        {
+            snprintf(found, found_len, "%s", child);
+            result = 0;
+        }
+        else if (depth > 0 && strcmp(d->d_name, "sce_sys") != 0 && strcmp(d->d_name, "sce_module") != 0)
+        {
+            struct stat st;
+            if (stat(full, &st) == 0 && S_ISDIR(st.st_mode))
+                result = find_archive(folder, child, name, found, found_len, depth - 1);
+        }
+    }
+    closedir(dir);
+    return result;
+}
+
+/* The game's data as the system decrypts it: app_path alone, or with its patch over it */
+static int mount(const char *app_path, const char *patch_path, char *point)
+{
+    memset(point, 0, 16);
+    int r = sceAppMgrGameDataMount(app_path, patch_path, NULL, point);
+    char message[160];
+    snprintf(message, sizeof(message), "Mounting %s%s%s: %s (0x%08X)", app_path, patch_path ? " + " : "", patch_path ? patch_path : "",
+             r >= 0 ? point : "failed", (unsigned)r);
+    say_in(r >= 0 ? TEXT : BAD, message);
+    return r;
+}
+
+/* Whether the archive at path is one SoundShaper made */
+static int is_ours(const char *path)
+{
+    psarc a;
+    char err[256];
+    if (psarc_open(&a, path, err, sizeof(err)) < 0)
+        return 0;
+    int ours = psarc_find(&a, MODS_MARKER) >= 0;
+    psarc_close(&a);
+    return ours;
+}
+
+/* Removes the archives SoundShaper made in the game's rePatch folder, wherever in it they are */
+static int remove_archives(const char *folder, const char *relative, int depth)
+{
+    char path[512];
+    snprintf(path, sizeof(path), relative[0] ? "%s/%s" : "%s%s", folder, relative);
+    DIR *dir = opendir(path);
+    if (!dir)
+        return 0;
+    struct dirent *d;
+    int removed = 0;
+    while ((d = readdir(dir)))
+    {
+        if (d->d_name[0] == '.')
+            continue;
+        char child[512], full[512];
+        snprintf(child, sizeof(child), relative[0] ? "%s/%s" : "%s%s", relative, d->d_name);
+        snprintf(full, sizeof(full), "%s/%s", folder, child);
+        struct stat st;
+        if (stat(full, &st) != 0)
+            continue;
+        if (S_ISDIR(st.st_mode))
+        {
+            if (depth > 0)
+                removed += remove_archives(folder, child, depth - 1);
+            continue;
+        }
+        if (strcmp(d->d_name, PATCH_NAME) != 0 && strcmp(d->d_name, BASE_NAME) != 0)
+            continue;
+        if (!is_ours(full))
+            continue;
+        char message[600];
+        snprintf(message, sizeof(message), "Deleting %s", full);
+        say_in(TEXT, message);
+        if (remove(full) == 0)
+            removed++;
+        else
+            say_in(BAD, "It could not be deleted.");
+    }
+    closedir(dir);
+    return removed;
+}
+
+/* Everything SoundShaper installed for the game: its archives and mods.txt, each said as it is deleted */
+static void remove_installed(const char *id)
+{
+    char folder[128], list[128];
+    snprintf(folder, sizeof(folder), "ux0:rePatch/%s", id);
+    int removed = remove_archives(folder, "", 2);
+    installed_list_path(id, list, sizeof(list));
+    if (exists(list))
+    {
+        char message[160];
+        snprintf(message, sizeof(message), "Deleting %s", list);
+        say_in(TEXT, message);
+        remove(list);
+        removed++;
+    }
+    if (!removed)
+        say_in(TEXT, "Nothing of SoundShaper's was installed.");
+}
+
+static void install(void)
+{
+    const char *id = game_id();
+    char app[128], patch[128], merged[16] = {0}, app_point[16] = {0}, patch_point[16] = {0};
+    char base_rel[256] = "", patch_rel[256] = "", base_file[512], patch_file[512], out[512], tmp[520], list[128], err[512];
+    psarc base, patch_archive;
+    int have_base = 0, have_patch = 0;
+    memset(&base, 0, sizeof(base));
+    memset(&patch_archive, 0, sizeof(patch_archive));
+    snprintf(app, sizeof(app), "ux0:app/%s", id);
+    snprintf(patch, sizeof(patch), "ux0:patch/%s", id);
+    installed_list_path(id, list, sizeof(list));
+    int patched = exists(patch);
+
+    /* The install screen, until the install ends and O goes back */
+    task_open = 1;
+    task_count = 0;
+    task_state = TASK_RUNNING;
+    snprintf(task_status, sizeof(task_status), "Installing...");
+    draw();
+
+    /* Nothing chosen: what was installed goes, and the game plays as it is */
+    int any = 0;
+    for (int i = 0; i < mod_count; i++)
+        any |= mods[i].enabled;
+    if (!any)
+    {
+        remove_installed(id);
+        finish(TASK_DONE, "Done");
+        goto done;
+    }
+
+    /* Both at once, which shows the patch's files over the game's; or each on its own */
+    const char *base_point = 0, *patch_point_used = 0;
+    if (patched && mount(app, patch, merged) >= 0)
+    {
+        base_point = patch_point_used = merged;
+    }
+    else
+    {
+        if (mount(app, NULL, app_point) >= 0)
+            base_point = app_point;
+        if (patched && mount(patch, NULL, patch_point) >= 0)
+            patch_point_used = patch_point;
+    }
+    if (!base_point && !patch_point_used)
+    {
+        finish(TASK_FAILED, "The game's data could not be read. Is unsafe homebrew enabled in HENkaku's settings?");
+        goto done;
+    }
+
+    if (base_point && find_archive(base_point, "", BASE_NAME, base_rel, sizeof(base_rel), 2) == 0)
+    {
+        snprintf(base_file, sizeof(base_file), "%s/%s", base_point, base_rel);
+        if (psarc_open(&base, base_file, err, sizeof(err)) == 0)
+            have_base = 1;
+        else
+            say_in(BAD, err);
+    }
+    if (patch_point_used && find_archive(patch_point_used, "", PATCH_NAME, patch_rel, sizeof(patch_rel), 2) == 0)
+    {
+        snprintf(patch_file, sizeof(patch_file), "%s/%s", patch_point_used, patch_rel);
+        if (psarc_open(&patch_archive, patch_file, err, sizeof(err)) == 0)
+            have_patch = 1;
+        else
+            say_in(BAD, err);
+    }
+
+    /* Without the patch, mods go into the game's own archive */
+    const psarc *target = have_patch ? &patch_archive : have_base ? &base
+                                                                  : 0;
+    const char *target_rel = have_patch ? patch_rel : base_rel;
+    if (!target)
+    {
+        finish(TASK_FAILED, "The game's archives were not found in its data.");
+        goto done;
+    }
+    {
+        char message[160];
+        snprintf(message, sizeof(message), "Read %s%s%s", have_base ? base_rel : "", have_base && have_patch ? " and " : "",
+                 have_patch ? patch_rel : "");
+        say_in(TEXT, message);
+    }
+
+    snprintf(out, sizeof(out), "ux0:rePatch/%s/%s", id, target_rel);
+    snprintf(tmp, sizeof(tmp), "%s.tmp", out);
+    if (make_parents(out) < 0)
+    {
+        finish(TASK_FAILED, "ux0:rePatch could not be made.");
+        goto done;
+    }
+
+    mods_result result;
+    if (mods_build(MODS_ROOT, mods, mod_count, have_patch && have_base ? &base : 0, target, tmp, &result, say, 0, err, sizeof(err)) < 0)
+    {
+        finish(TASK_FAILED, err);
+        remove(tmp);
+        goto done;
+    }
+    if (result.files == 0)
+    {
+        /* Every chosen mod was skipped: nothing of theirs is installed */
+        remove_installed(id);
+        finish(TASK_FAILED, "No mod could be applied: the game plays as it is.");
+        goto done;
+    }
+    remove(out);
+    if (rename(tmp, out) != 0)
+    {
+        finish(TASK_FAILED, "The archive was made, but could not be put in place.");
+        remove(tmp);
+        goto done;
+    }
+    if (mods_write_installed(list, mods, mod_count) < 0)
+        say_in(BAD, "mods.txt could not be written.");
+    {
+        char message[160];
+        snprintf(message, sizeof(message), "Installed %d mod%s%s.", result.applied, result.applied == 1 ? "" : "s",
+                 result.failed ? "; some were skipped (see above)" : "");
+        finish(result.failed ? TASK_WARNING : TASK_DONE, message);
+    }
+done:
+    if (have_base)
+        psarc_close(&base);
+    if (have_patch)
+        psarc_close(&patch_archive);
+    if (merged[0])
+        sceAppMgrUmount(merged);
+    if (app_point[0])
+        sceAppMgrUmount(app_point);
+    if (patch_point[0])
+        sceAppMgrUmount(patch_point);
+    /* What is installed now, keeping the choice: a mod that was skipped stays chosen, so START can install it once it is fixed */
+    load_mods(1);
+}
+
+static void choose_game(int index)
+{
+    current = index;
+    choosing = 0;
+    selected = scroll = 0;
+    load_mods(0);
+}
+
+int main(void)
+{
+    vita2d_init();
+    vita2d_set_clear_color(BACKGROUND);
+    text_init();
+    sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG);
+
+    sceIoMkdir("ux0:data", 0777);
+    sceIoMkdir(MODS_ROOT, 0777);
+    find_games();
+    if (title_count == 1)
+        choose_game(0);
+    else if (title_count > 1)
+        choosing = 1;
+
+    SceCtrlData pad;
+    unsigned last = 0;
+    for (;;)
+    {
+        sceCtrlPeekBufferPositive(0, &pad, 1);
+        /* The left stick pushed up or down is the D-pad's up or down */
+        unsigned buttons = pad.buttons | (pad.ly < 50 ? SCE_CTRL_UP : 0) | (pad.ly > 205 ? SCE_CTRL_DOWN : 0);
+        unsigned pressed = buttons & ~last;
+        last = buttons;
+
+        /* The app is left with the PS button, as there is nothing to save */
+        if (task_open)
+        {
+            /* O goes back to the mods, once the install has ended */
+            if (task_state != TASK_RUNNING && (pressed & SCE_CTRL_CIRCLE))
+                task_open = 0;
+        }
+        else if (title_count == 0)
+        {
+            /* Nothing to do */
+        }
+        else if (choosing)
+        {
+            if ((pressed & SCE_CTRL_DOWN) && chooser_selected + 1 < title_count)
+                chooser_selected++;
+            if ((pressed & SCE_CTRL_UP) && chooser_selected > 0)
+                chooser_selected--;
+            if (pressed & SCE_CTRL_CROSS)
+                choose_game(chooser_selected);
+        }
+        else
+        {
+            if ((pressed & SCE_CTRL_DOWN) && selected + 1 < mod_count)
+                selected++;
+            if ((pressed & SCE_CTRL_UP) && selected > 0)
+                selected--;
+            if (selected < scroll)
+                scroll = selected;
+            if (selected >= scroll + 9)
+                scroll = selected - 8;
+            if ((pressed & SCE_CTRL_CROSS) && mod_count)
+                mods[selected].enabled = !mods[selected].enabled;
+            if (pressed & SCE_CTRL_SELECT)
+                load_mods(1);
+            if ((pressed & SCE_CTRL_SQUARE) && title_count > 1)
+            {
+                chooser_selected = current;
+                choosing = 1;
+            }
+            if ((pressed & SCE_CTRL_START) && changed())
+                install();
+        }
+        draw();
+    }
+}

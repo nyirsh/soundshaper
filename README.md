@@ -1,0 +1,109 @@
+# SoundShaper
+
+Mods for Sound Shapes on the PS Vita, installed with [rePatch](https://github.com/dots-tb/rePatch-reDux0).
+
+SoundShaper reads the game's own archives, as the system decrypts them. It applies the mods you choose, and writes the result where rePatch loads it from: `ux0:rePatch/<title ID>/data/patch_data001.psarc`. Next to it, `ux0:rePatch/<title ID>/mods.txt` lists the mods installed. Nothing of the game's own install is changed. Every install starts again from the game's archives, so turning a mod off and installing again removes it.
+
+It works with every release of the game:
+
+- PCSA00003 (USA)
+- PCSF00076 (Europe)
+- PCSD00027 (Asia)
+- PCSC00024 (Japan)
+
+You can mod each and every game version differently!
+
+## Using it
+
+The list shows every mod in `ux0:data/soundshaper/`, with the already installed ones for the selected version game pre-chosen (as stated by its own `ux0:rePatch\TITLEID\mods.txt`).
+
+| Button                 |                                                                                          |
+| ---------------------- | ---------------------------------------------------------------------------------------- |
+| **D-pad / left stick** | Moves through the list.                                                                  |
+| **X**                  | Toggle a mod.                                                                            |
+| **Square**             | Change game version to mod, only shown when more than one copy of the game is installed. |
+| **SELECT**             | Reaload the mods folder again.                                                           |
+| **START**              | Install the mods. Shown only when what is chosen differs from what is installed.         |
+
+A mod that can't be applied (see below) is not installed: it stays chosen, so START stays available once it's fixed.
+
+## Mods
+
+Each mod is a folder in `ux0:data/soundshaper/`. Mods are applied in the order of their folder names, so if the order matters, use prefixes like `10-…`, `20-…` set it. Inside a mod, every file is at the path it has in the game:
+
+```
+ux0:data/soundshaper/
+  news-image-fix/
+    mod.txt                                                  first line: the mod's name, as the app shows it
+    Platformer/MainMenu5/CommunityScreenSidePanel.gm.edit    changes part of that script
+  my-banner/
+    Platformer/images/bannerHome.png                         replaces that file, or adds it if the game has none
+```
+
+- **A plain file** replaces the game's file at that path, or is added if the game doesn't have it.
+- **A file ending in `.edit`** changes part of the game's file at that path (the path without `.edit`).
+
+A file that only the base game has can be edited or replaced too. The result goes into the patch archive (if it exists), which the game reads first.
+
+A mod is applied whole or not at all. When one of its edits can't be made, or it has no game files, none of its files are used, and the app says why. The other mods still apply.
+
+### `.edit` files
+
+An edit file is a series of blocks:
+
+```
+# Comments, outside blocks, start with #
+
+@@ find
+text to find
+@@ replace
+what it becomes
+@@ end
+
+@@ after
+text to find
+@@ insert
+lines to add after the line the text ends on
+@@ end
+
+@@ before
+text to find
+@@ insert
+lines to add before the line the text starts on
+@@ end
+```
+
+- A block's text is its lines exactly as written, without the last line break. It can be part of a line, or many lines. A replacement can be longer, shorter, or empty, to delete the text.
+- Empty lines, and lines of only spaces and tabs, at the start and end of a block are left out, so blocks can be spaced out from the `@@` lines for readability. Blank lines in the middle of a block are part of it.
+- The text to find must be in the file **exactly once**. Text that isn't there, or is there more than once, fails the mod rather than changing the wrong place.
+- `@@ find any-indent` (and `@@ after any-indent`, `@@ before any-indent`) ignores spaces and tabs at the start of lines when finding the text, so the edit still applies when indentation differs. The text to find then starts at the start of a line. Indentation is also taken care of in what is written: write the replacement or the lines to insert as they would look next to the text to find, as you wrote it, and they are moved to where that text is in the file. So an `any-indent` edit can be written flush left:
+
+  ```
+  @@ after any-indent
+  pushBackTable=function(vals) {
+      if (!?vals) {
+  @@ insert
+          // inside the if, whatever its indentation in the file
+  @@ end
+  ```
+
+  Without `any-indent`, everything is matched and written exactly as it is.
+
+- Line breaks don't matter: the game's scripts use Windows line breaks, and an edit file written with either kind works.
+- Edits are made in order, each on the file as the ones before it left it, after any earlier mod's changes.
+
+## Building
+
+With [VitaSDK](https://vitasdk.org) properly installed:
+
+```
+make clean && make
+```
+
+That makes `build/soundshaper.vpk`.
+
+`tests/host_main.c` runs the same mod logic on a computer, on archives copied from the game:
+
+```
+soundshaper-host game_data.psarc patch_data001.psarc <mods folder> out.psarc [mods.txt]
+```

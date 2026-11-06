@@ -1,0 +1,31 @@
+# The draw call passes customTexture, an undefined global, so null:
+# the image it has just checked is this.customTexture.
+@@ find any-indent
+if (?this.customTexture && this.customTexture.isValid()) {
+    drawList.drawTextureByHandle(
+        -this.NEWS_IMAGE_WIDTH / 2.0,  -this.NEWS_IMAGE_HEIGHT / 2.0,
+        this.NEWS_IMAGE_WIDTH / 2.0,  -this.NEWS_IMAGE_HEIGHT / 2.0,
+        this.NEWS_IMAGE_WIDTH / 2.0,  this.NEWS_IMAGE_HEIGHT / 2.0,
+        -this.NEWS_IMAGE_WIDTH / 2.0,  this.NEWS_IMAGE_HEIGHT / 2.0,
+        customTexture
+    );
+@@ replace
+if (?this.customTexture && this.customTexture.isValid()) {
+    drawList.drawTextureByHandle(
+        -this.NEWS_IMAGE_WIDTH / 2.0,  -this.NEWS_IMAGE_HEIGHT / 2.0,
+        this.NEWS_IMAGE_WIDTH / 2.0,  -this.NEWS_IMAGE_HEIGHT / 2.0,
+        this.NEWS_IMAGE_WIDTH / 2.0,  this.NEWS_IMAGE_HEIGHT / 2.0,
+        -this.NEWS_IMAGE_WIDTH / 2.0,  this.NEWS_IMAGE_HEIGHT / 2.0,
+        this.customTexture
+    );
+@@ end
+
+# The image from vitaImage when there is one: only a server that knows
+# of this fix sends it, where the game without it never looks.
+@@ before any-indent
+if (?this.newsTable.image && this.newsTable.image != "") {
+@@ insert
+if (?this.newsTable.vitaImage && this.newsTable.vitaImage != "") {
+    this.newsTable.image = this.newsTable.vitaImage;
+}
+@@ end
