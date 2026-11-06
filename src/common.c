@@ -14,6 +14,54 @@
 #define make_dir(path) mkdir(path, 0777)
 #endif
 
+#ifdef __vita__
+#include <psp2/io/dirent.h>
+#include <psp2/io/stat.h>
+#else
+#include <dirent.h>
+#endif
+
+static int add_entry(dir_entry **entries, int *count, const char *name, int is_dir)
+{
+    if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0) return 0;
+    dir_entry *grown = realloc(*entries, (*count + 1) * sizeof(dir_entry));
+    if (!grown) return -1;
+    *entries = grown;
+    snprintf(grown[*count].name, sizeof(grown[*count].name), "%s", name);
+    grown[*count].is_dir = is_dir;
+    (*count)++;
+    return 0;
+}
+
+int list_dir(const char *path, dir_entry **entries, int *count)
+{
+    *entries = 0;
+    *count = 0;
+#ifdef __vita__
+    SceUID dir = sceIoDopen(path);
+    if (dir < 0) return -1;
+    for (;;) {
+        SceIoDirent e;
+        memset(&e, 0, sizeof(e));
+        if (sceIoDread(dir, &e) <= 0) break;
+        if (add_entry(entries, count, e.d_name, SCE_S_ISDIR(e.d_stat.st_mode)) < 0) break;
+    }
+    sceIoDclose(dir);
+#else
+    DIR *dir = opendir(path);
+    if (!dir) return -1;
+    struct dirent *d;
+    while ((d = readdir(dir))) {
+        char full[1024];
+        struct stat st;
+        snprintf(full, sizeof(full), "%s/%s", path, d->d_name);
+        if (add_entry(entries, count, d->d_name, stat(full, &st) == 0 && S_ISDIR(st.st_mode)) < 0) break;
+    }
+    closedir(dir);
+#endif
+    return 0;
+}
+
 int buf_reserve(buf *b, size_t extra)
 {
     size_t need = b->len + extra + 1;

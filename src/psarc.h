@@ -47,4 +47,11 @@ typedef struct
 int psarc_write(const psarc *a, const char *out_path, const psarc_change *changes, int change_count,
                 log_fn log, void *log_ctx, char *err, size_t err_len);
 
+/*
+ * A new archive at out_path holding only the files given (each one's name and data; index is not used), made like the archive given:
+ * the same header, block size and compression.
+ */
+int psarc_create(const psarc *like, const char *out_path, const psarc_change *files, int count,
+                 log_fn log, void *log_ctx, char *err, size_t err_len);
+
 #endif

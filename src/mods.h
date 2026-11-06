@@ -38,11 +38,12 @@ typedef struct
 } mods_result;
 
 /*
- * The patch archive with the enabled mods applied, written to out_path, and each mod's applied set. Files only the base archive has
- * are taken from it (base may be null). When nothing is to change, nothing is written and result->files is 0: the game is to have its
- * own archive.
+ * The enabled mods applied to the game's archives, written to out_path, and each mod's applied set. With only_changes, an archive of
+ * just the files the mods change, for the game to read after its own (named as the game's archives name them); without, the patch
+ * archive whole, with them in it. Files only the base archive has are taken from it (base may be null). When nothing is to change,
+ * nothing is written and result->files is 0: the game is to have its own archives.
  */
-int mods_build(const char *root, mod_info *mods, int count, const psarc *base, const psarc *patch, const char *out_path,
+int mods_build(const char *root, mod_info *mods, int count, const psarc *base, const psarc *patch, const char *out_path, int only_changes,
                mods_result *result, log_fn log, void *log_ctx, char *err, size_t err_len);
 
 /* What a build adds to the archive it writes, so that it is never taken for the game's own */

@@ -43,7 +43,9 @@ int main(int argc, char **argv)
         printf("mod %s (%s)%s%s\n", mods[i].folder, mods[i].title, mods[i].enabled ? " - chosen" : "", mods[i].installed ? ", installed" : "");
 
     mods_result result;
-    if (mods_build(argv[3], mods, count, &base, &patch, argv[4], &result, print, 0, err, sizeof(err)) < 0) {
+    /* SOUNDSHAPER_ONLY_CHANGES=1: an archive of only the changed files, as the app writes for a patched game */
+    const char *only = getenv("SOUNDSHAPER_ONLY_CHANGES");
+    if (mods_build(argv[3], mods, count, &base, &patch, argv[4], only && *only == '1', &result, print, 0, err, sizeof(err)) < 0) {
         fprintf(stderr, "failed: %s\n", err);
         return 1;
     }

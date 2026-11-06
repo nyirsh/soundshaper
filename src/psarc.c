@@ -357,3 +357,66 @@ done:
     buf_free(&list);
     return result;
 }
+
+int psarc_create(const psarc *like, const char *out_path, const psarc_change *files, int count,
+                 log_fn log, void *log_ctx, char *err, size_t err_len)
+{
+    uint32_t total = (uint32_t)count + 1;
+    packed *packs = calloc(total, sizeof(packed));
+    buf list = { 0 };
+    uint8_t *toc = 0;
+    FILE *out = 0;
+    int result = -1;
+    if (!packs) FAIL("out of memory");
+
+    /* Entry 0, the list of the paths, then the files */
+    for (int i = 0; i < count; i++) {
+        if (i && buf_append(&list, "\n", 1) < 0) FAIL("out of memory");
+        if (buf_append(&list, files[i].name, strlen(files[i].name)) < 0) FAIL("out of memory");
+    }
+    if (pack(like, list.data ? list.data : "", list.len, &packs[0]) < 0) FAIL("out of memory");
+    for (int i = 0; i < count; i++)
+        if (pack(like, files[i].data, files[i].len, &packs[i + 1]) < 0) FAIL("out of memory");
+
+    uint32_t blocks = 0;
+    for (uint32_t i = 0; i < total; i++) blocks += packs[i].count;
+    uint64_t toc_len = 32 + (uint64_t)total * 30 + (uint64_t)blocks * like->width;
+    toc = calloc(1, (size_t)toc_len);
+    if (!toc) FAIL("out of memory");
+    memcpy(toc, like->header, 32);
+    put32(toc + 12, (uint32_t)toc_len);
+    put32(toc + 20, total);
+
+    uint32_t first = 0;
+    uint64_t at = toc_len;
+    uint8_t *table = toc + 32 + total * 30;
+    for (uint32_t i = 0; i < total; i++) {
+        uint8_t *e = toc + 32 + i * 30;
+        if (i) md5(files[i - 1].name, strlen(files[i - 1].name), e);
+        put32(e + 16, first);
+        put40(e + 20, i ? files[i - 1].len : list.len);
+        put40(e + 25, at);
+        first += packs[i].count;
+        at += packs[i].data.len;
+        for (uint32_t k = 0; k < packs[i].count; k++)
+            for (int w = like->width - 1; w >= 0; w--) *table++ = (uint8_t)(packs[i].sizes[k] >> (8 * w));
+    }
+
+    out = fopen(out_path, "wb");
+    if (!out) FAIL("could not write %s", out_path);
+    if (fwrite(toc, 1, (size_t)toc_len, out) != toc_len) FAIL("could not write %s", out_path);
+    for (uint32_t i = 0; i < total; i++)
+        if (packs[i].data.len && fwrite(packs[i].data.data, 1, packs[i].data.len, out) != packs[i].data.len) FAIL("could not write %s", out_path);
+    if (fclose(out) != 0) { out = 0; FAIL("could not finish writing %s", out_path); }
+    out = 0;
+    if (log) logf_(log, log_ctx, "Progress: 100%%");
+    result = 0;
+fail:
+    if (out) { fclose(out); remove(out_path); }
+    if (packs)
+        for (uint32_t i = 0; i < total; i++) unpack(&packs[i]);
+    free(packs);
+    free(toc);
+    buf_free(&list);
+    return result;
+}

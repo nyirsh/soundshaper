@@ -1,18 +1,10 @@
 #include "mods.h"
 
-#include <dirent.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
 
 #include "edits.h"
-
-static int is_dir(const char *path)
-{
-    struct stat st;
-    return stat(path, &st) == 0 && S_ISDIR(st.st_mode);
-}
 
 static int compare_names(const void *a, const void *b)
 {
@@ -36,32 +28,31 @@ int mods_list(const char *root, mod_info **mods, int *count)
 {
     *mods = 0;
     *count = 0;
-    DIR *dir = opendir(root);
-    if (!dir) return 0;
+    dir_entry *entries;
+    int entry_count;
+    if (list_dir(root, &entries, &entry_count) < 0) return 0;
 
     char path[1024];
-    struct dirent *d;
-    while ((d = readdir(dir))) {
-        if (d->d_name[0] == '.') continue;
-        snprintf(path, sizeof(path), "%s/%s", root, d->d_name);
-        if (!is_dir(path)) continue;
+    for (int e = 0; e < entry_count; e++) {
+        const char *name = entries[e].name;
+        if (name[0] == '.' || !entries[e].is_dir) continue;
         mod_info *grown = realloc(*mods, (*count + 1) * sizeof(mod_info));
         if (!grown) break;
         *mods = grown;
         mod_info *m = &(*mods)[(*count)++];
         memset(m, 0, sizeof(*m));
-        snprintf(m->folder, sizeof(m->folder), "%s", d->d_name);
-        snprintf(m->title, sizeof(m->title), "%s", d->d_name);
+        snprintf(m->folder, sizeof(m->folder), "%s", name);
+        snprintf(m->title, sizeof(m->title), "%s", name);
 
         buf about = { 0 };
-        snprintf(path, sizeof(path), "%s/%s/mod.txt", root, d->d_name);
+        snprintf(path, sizeof(path), "%s/%s/mod.txt", root, name);
         if (read_file(path, &about) == 0 && about.len) {
             size_t n = strcspn(about.data, "\r\n");
             if (n) snprintf(m->title, sizeof(m->title), "%.*s", (int)n, about.data);
         }
         buf_free(&about);
     }
-    closedir(dir);
+    free(entries);
     qsort(*mods, *count, sizeof(mod_info), compare_mods);
     return 0;
 }
@@ -124,16 +115,14 @@ static int walk(const char *folder, const char *relative, file_list *l)
 {
     char path[1024];
     snprintf(path, sizeof(path), relative[0] ? "%s/%s" : "%s%s", folder, relative);
-    DIR *dir = opendir(path);
-    if (!dir) return -1;
-    struct dirent *d;
+    dir_entry *entries;
+    int entry_count;
+    if (list_dir(path, &entries, &entry_count) < 0) return -1;
     int result = 0;
-    while ((d = readdir(dir)) && result == 0) {
-        if (strcmp(d->d_name, ".") == 0 || strcmp(d->d_name, "..") == 0) continue;
-        char child[1024], full[1024];
-        snprintf(child, sizeof(child), relative[0] ? "%s/%s" : "%s%s", relative, d->d_name);
-        snprintf(full, sizeof(full), "%s/%s", folder, child);
-        if (is_dir(full)) {
+    for (int e = 0; e < entry_count && result == 0; e++) {
+        char child[1024];
+        snprintf(child, sizeof(child), relative[0] ? "%s/%s" : "%s%s", relative, entries[e].name);
+        if (entries[e].is_dir) {
             result = walk(folder, child, l);
             continue;
         }
@@ -144,7 +133,7 @@ static int walk(const char *folder, const char *relative, file_list *l)
         l->paths = grown;
         l->paths[l->count++] = copy;
     }
-    closedir(dir);
+    free(entries);
     return result;
 }
 
@@ -309,7 +298,7 @@ done:
 }
 
 int mods_build(const char *root, mod_info *mods, int count, const psarc *base, const psarc *patch, const char *out_path,
-               mods_result *result, log_fn log, void *log_ctx, char *err, size_t err_len)
+               int only_changes, mods_result *result, log_fn log, void *log_ctx, char *err, size_t err_len)
 {
     overlay o = { 0 }, saved = { 0 };
     psarc_change *changes = 0;
@@ -359,17 +348,20 @@ int mods_build(const char *root, mod_info *mods, int count, const psarc *base, c
             if (read_file(it->from_file, &it->data) < 0) { snprintf(err, err_len, "could not read %s", it->from_file); goto done; }
         }
         if (!it->data.data) buf_set(&it->data, "", 0);
+        /* Named exactly as the game's archives name it, as the game looks files up by name */
         int index = psarc_find(patch, it->key);
         const char *name = it->name;
         int in_base = base ? psarc_find(base, it->key) : -1;
-        if (index < 0 && in_base >= 0) name = base->names[in_base];
+        if (index >= 0) name = patch->names[index];
+        else if (in_base >= 0) name = base->names[in_base];
         changes[i] = (psarc_change){ index, name, it->data.data, it->data.len };
     }
     changes[o.count] = (psarc_change){ -1, MODS_MARKER, marker.data, marker.len };
     result->files = o.count;
 
     logf_(log, log_ctx, "Writing the archive (%d file%s changed)...", o.count, o.count == 1 ? "" : "s");
-    if (psarc_write(patch, out_path, changes, o.count + 1, log, log_ctx, err, err_len) < 0) goto done;
+    if (only_changes ? psarc_create(patch, out_path, changes, o.count + 1, log, log_ctx, err, err_len) < 0
+                     : psarc_write(patch, out_path, changes, o.count + 1, log, log_ctx, err, err_len) < 0) goto done;
     status = 0;
 done:
     overlay_free(&o);

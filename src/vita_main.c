@@ -147,11 +147,31 @@ static void load_mods(int keep_choice)
 #define BAR RGBA8(75, 58, 52, 255)
 #define BAR_TEXT BACKGROUND
 
-/* Notes on the main screen, such as installed mods that are gone */
+/* Notes on the main screen, such as installed mods that are gone: just above the bar, when there are any */
 #define LOG_LINES 8
-#define LOG_Y 350
+#define NOTE_HEIGHT 19
 static char log_lines[LOG_LINES][160];
 static unsigned log_colors[LOG_LINES];
+
+static int note_count(void)
+{
+    int n = 0;
+    for (int i = 0; i < LOG_LINES; i++)
+        n += log_lines[i][0] != 0;
+    return n;
+}
+
+/* The mods' list: from its first row's baseline, a row each this high, down to the notes or the bar */
+#define LIST_TOP 108
+#define ROW_HEIGHT 26
+
+static int visible_rows(void)
+{
+    int notes = note_count();
+    int bottom = BAR_Y - 6 - (notes ? notes * NOTE_HEIGHT + 8 : 0);
+    int rows = (bottom - (LIST_TOP - 20)) / ROW_HEIGHT;
+    return rows < 1 ? 1 : rows;
+}
 
 /* The install screen: what it does, line by line, and how it ended */
 #define TASK_LINES 64
@@ -381,10 +401,10 @@ static void draw(void)
     }
     else
     {
-        int y = 108;
+        int y = LIST_TOP, rows = visible_rows();
         if (mod_count == 0)
             text_draw(30, y, MUTED, 20, "No mods: put each in a folder of its own in " MODS_ROOT "/");
-        for (int i = scroll; i < mod_count && i < scroll + 9; i++, y += 26)
+        for (int i = scroll; i < mod_count && i < scroll + rows; i++, y += ROW_HEIGHT)
         {
             const mod_info *m = &mods[i];
             if (i == selected)
@@ -395,9 +415,15 @@ static void draw(void)
             if (strcmp(m->title, m->folder) != 0)
                 text_draw(930 - text_width(16, m->folder), y, i == selected ? SELECTED_FOLDER : MUTED, 16, m->folder);
         }
+        /* The notes, the newest last, ending just above the bar */
+        int note_y = BAR_Y - 10 - (note_count() - 1) * NOTE_HEIGHT;
         for (int i = 0; i < LOG_LINES; i++)
-            if (log_lines[i][0])
-                text_draw(30, LOG_Y + i * 19, log_colors[i], 16, log_lines[i]);
+        {
+            if (!log_lines[i][0])
+                continue;
+            text_draw(30, note_y, log_colors[i], 16, log_lines[i]);
+            note_y += NOTE_HEIGHT;
+        }
 
         /* Install only when the choice differs from what is installed */
         hint hints[5];
@@ -472,31 +498,29 @@ static int find_archive(const char *folder, const char *relative, const char *na
 {
     char path[512];
     snprintf(path, sizeof(path), relative[0] ? "%s/%s" : "%s%s", folder, relative);
-    DIR *dir = opendir(path);
-    if (!dir)
+    dir_entry *entries;
+    int entry_count;
+    if (list_dir(path, &entries, &entry_count) < 0)
         return -1;
-    struct dirent *d;
     int result = -1;
-    while (result < 0 && (d = readdir(dir)))
+    for (int e = 0; result < 0 && e < entry_count; e++)
     {
-        if (d->d_name[0] == '.')
+        const char *entry = entries[e].name;
+        if (entry[0] == '.')
             continue;
-        char child[512], full[512];
-        snprintf(child, sizeof(child), relative[0] ? "%s/%s" : "%s%s", relative, d->d_name);
-        snprintf(full, sizeof(full), "%s/%s", folder, child);
-        if (strcmp(d->d_name, name) == 0)
+        char child[512];
+        snprintf(child, sizeof(child), relative[0] ? "%s/%s" : "%s%s", relative, entry);
+        if (strcmp(entry, name) == 0)
         {
             snprintf(found, found_len, "%s", child);
             result = 0;
         }
-        else if (depth > 0 && strcmp(d->d_name, "sce_sys") != 0 && strcmp(d->d_name, "sce_module") != 0)
+        else if (depth > 0 && entries[e].is_dir && strcmp(entry, "sce_sys") != 0 && strcmp(entry, "sce_module") != 0)
         {
-            struct stat st;
-            if (stat(full, &st) == 0 && S_ISDIR(st.st_mode))
-                result = find_archive(folder, child, name, found, found_len, depth - 1);
+            result = find_archive(folder, child, name, found, found_len, depth - 1);
         }
     }
-    closedir(dir);
+    free(entries);
     return result;
 }
 
@@ -510,6 +534,13 @@ static int mount(const char *app_path, const char *patch_path, char *point)
              r >= 0 ? point : "failed", (unsigned)r);
     say_in(r >= 0 ? TEXT : BAD, message);
     return r;
+}
+
+/* Whether a file is named as an archive is: SoundShaper's own may be the game's two, or another patch archive */
+static int is_archive_name(const char *name)
+{
+    size_t n = strlen(name);
+    return n > 6 && strcmp(name + n - 6, ".psarc") == 0;
 }
 
 /* Whether the archive at path is one SoundShaper made */
@@ -529,28 +560,26 @@ static int remove_archives(const char *folder, const char *relative, int depth)
 {
     char path[512];
     snprintf(path, sizeof(path), relative[0] ? "%s/%s" : "%s%s", folder, relative);
-    DIR *dir = opendir(path);
-    if (!dir)
+    dir_entry *entries;
+    int entry_count;
+    if (list_dir(path, &entries, &entry_count) < 0)
         return 0;
-    struct dirent *d;
     int removed = 0;
-    while ((d = readdir(dir)))
+    for (int e = 0; e < entry_count; e++)
     {
-        if (d->d_name[0] == '.')
+        const char *entry = entries[e].name;
+        if (entry[0] == '.')
             continue;
         char child[512], full[512];
-        snprintf(child, sizeof(child), relative[0] ? "%s/%s" : "%s%s", relative, d->d_name);
+        snprintf(child, sizeof(child), relative[0] ? "%s/%s" : "%s%s", relative, entry);
         snprintf(full, sizeof(full), "%s/%s", folder, child);
-        struct stat st;
-        if (stat(full, &st) != 0)
-            continue;
-        if (S_ISDIR(st.st_mode))
+        if (entries[e].is_dir)
         {
             if (depth > 0)
                 removed += remove_archives(folder, child, depth - 1);
             continue;
         }
-        if (strcmp(d->d_name, PATCH_NAME) != 0 && strcmp(d->d_name, BASE_NAME) != 0)
+        if (!is_archive_name(entry))
             continue;
         if (!is_ours(full))
             continue;
@@ -562,7 +591,7 @@ static int remove_archives(const char *folder, const char *relative, int depth)
         else
             say_in(BAD, "It could not be deleted.");
     }
-    closedir(dir);
+    free(entries);
     return removed;
 }
 
@@ -602,22 +631,20 @@ static int stash(const char *folder, const char *relative, int depth, int action
 {
     char path[512];
     snprintf(path, sizeof(path), relative[0] ? "%s/%s" : "%s%s", folder, relative);
-    DIR *dir = opendir(path);
-    if (!dir)
+    dir_entry *entries;
+    int entry_count;
+    if (list_dir(path, &entries, &entry_count) < 0)
         return 0;
-    struct dirent *d;
     int count = 0;
-    while ((d = readdir(dir)))
+    for (int e = 0; e < entry_count; e++)
     {
-        if (d->d_name[0] == '.')
+        const char *entry = entries[e].name;
+        if (entry[0] == '.')
             continue;
         char child[512], full[512], other[540];
-        snprintf(child, sizeof(child), relative[0] ? "%s/%s" : "%s%s", relative, d->d_name);
+        snprintf(child, sizeof(child), relative[0] ? "%s/%s" : "%s%s", relative, entry);
         snprintf(full, sizeof(full), "%s/%s", folder, child);
-        struct stat st;
-        if (stat(full, &st) != 0)
-            continue;
-        if (S_ISDIR(st.st_mode))
+        if (entries[e].is_dir)
         {
             if (depth > 0)
                 count += stash(folder, child, depth - 1, action);
@@ -627,7 +654,7 @@ static int stash(const char *folder, const char *relative, int depth, int action
         int set_aside = n > suffix && strcmp(full + n - suffix, SET_ASIDE_SUFFIX) == 0;
         if (action == STASH_SET_ASIDE)
         {
-            if (set_aside || (strcmp(d->d_name, PATCH_NAME) != 0 && strcmp(d->d_name, BASE_NAME) != 0) || !is_ours(full))
+            if (set_aside || !is_archive_name(entry) || !is_ours(full))
                 continue;
             snprintf(other, sizeof(other), "%s" SET_ASIDE_SUFFIX, full);
             remove(other);
@@ -643,7 +670,7 @@ static int stash(const char *folder, const char *relative, int depth, int action
                 count += rename(full, other) == 0;
         }
     }
-    closedir(dir);
+    free(entries);
     return count;
 }
 
@@ -740,7 +767,31 @@ static void install(void)
         say_in(TEXT, message);
     }
 
-    snprintf(out, sizeof(out), "ux0:rePatch/%s/%s", id, target_rel);
+    /*
+     * A patched game reads up to four patch archives, patch_data001 to 004, each over the ones before: the mods go in one of their own,
+     * after the game's, with just the files they change, and the game's archives stay as they are. Else, they go into the game's own
+     * archive, written whole.
+     */
+    int only_changes = 0;
+    char out_name[64] = "";
+    const char *slash = strrchr(target_rel, '/');
+    int dir_len = slash ? (int)(slash - target_rel) : 0;
+    if (have_patch && strcmp(slash ? slash + 1 : target_rel, PATCH_NAME) == 0)
+    {
+        for (int n = 2; n <= 4 && !only_changes; n++)
+        {
+            char mounted[700];
+            snprintf(out_name, sizeof(out_name), "patch_data%03d.psarc", n);
+            snprintf(mounted, sizeof(mounted), "%s/%.*s%s%s", patch_point_used, dir_len, target_rel, dir_len ? "/" : "", out_name);
+            /* A number the game itself does not use, or one SoundShaper wrote before */
+            if (!exists(mounted) || is_ours(mounted))
+                only_changes = 1;
+        }
+    }
+    if (only_changes)
+        snprintf(out, sizeof(out), "ux0:rePatch/%s/%.*s%s%s", id, dir_len, target_rel, dir_len ? "/" : "", out_name);
+    else
+        snprintf(out, sizeof(out), "ux0:rePatch/%s/%s", id, target_rel);
     snprintf(tmp, sizeof(tmp), "%s.tmp", out);
     if (make_parents(out) < 0)
     {
@@ -749,7 +800,7 @@ static void install(void)
     }
 
     mods_result result;
-    if (mods_build(MODS_ROOT, mods, mod_count, have_patch && have_base ? &base : 0, target, tmp, &result, say, 0, err, sizeof(err)) < 0)
+    if (mods_build(MODS_ROOT, mods, mod_count, have_patch && have_base ? &base : 0, target, tmp, only_changes, &result, say, 0, err, sizeof(err)) < 0)
     {
         finish(TASK_FAILED, err);
         remove(tmp);
@@ -856,10 +907,14 @@ int main(void)
                 selected++;
             if ((pressed & SCE_CTRL_UP) && selected > 0)
                 selected--;
+            /* The chosen row kept in view, and no empty rows at the end while there are mods above */
+            int rows = visible_rows();
             if (selected < scroll)
                 scroll = selected;
-            if (selected >= scroll + 9)
-                scroll = selected - 8;
+            if (selected >= scroll + rows)
+                scroll = selected - rows + 1;
+            if (scroll > 0 && mod_count - scroll < rows)
+                scroll = mod_count > rows ? mod_count - rows : 0;
             if ((pressed & SCE_CTRL_CROSS) && mod_count)
                 mods[selected].enabled = !mods[selected].enabled;
             if (pressed & SCE_CTRL_SELECT)

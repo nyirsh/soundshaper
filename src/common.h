@@ -22,6 +22,18 @@ int read_file(const char *path, buf *b);
 /* Makes every folder of path that is missing, but not its last part */
 int make_parents(const char *path);
 
+/* An entry of a folder */
+typedef struct {
+    char name[256];
+    int is_dir;
+} dir_entry;
+
+/*
+ * The entries of a folder ("." and ".." left out), read whole and the folder closed before anything is done with them: on the Vita
+ * with the system's own calls, which say for each whether it is a folder. 0, or -1 when it cannot be read; *entries is to be freed.
+ */
+int list_dir(const char *path, dir_entry **entries, int *count);
+
 /* An archive path as it is compared: lower case, '/' only, no leading '/' */
 void normalize_path(char *path);
 
