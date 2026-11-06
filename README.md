@@ -13,6 +13,8 @@ It works with every release of the game:
 
 You can mod each and every game version differently!
 
+Some example mods are already present in [mods](/mods/), go check them out!
+
 ## Using it
 
 The list shows every mod in `ux0:data/soundshaper/`, with the already installed ones for the selected version game pre-chosen (as stated by its own `ux0:rePatch\TITLEID\mods.txt`).
