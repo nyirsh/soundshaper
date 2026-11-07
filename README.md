@@ -2,6 +2,8 @@
 
 Mods for Sound Shapes on the PS Vita, installed with [rePatch](https://github.com/dots-tb/rePatch-reDux0).
 
+<img src="screenshots/choose_mods.png" alt="Screenshot of SoundShaper" width="500"/>
+
 SoundShaper reads the game's own archives, as the system decrypts them, applies the mods you choose, and installs the result where rePatch loads it from. Next to it, `ux0:rePatch/<title ID>/mods.json` lists the mods installed (the same list is put inside the archive too, as `mods.json`, for a mod that shows the list in the game). Nothing of the game's own install is changed. Every install starts again from the game's archives, so turning a mod off and installing again removes it.
 
 The patched game reads up to four patch archives, `patch_data001.psarc` to `patch_data004.psarc`, each over the ones before. So for a patched game, SoundShaper writes an archive of its own with only the files the mods change, as the next number the game does not use (normally `ux0:rePatch/<title ID>/game_data/patch_data002.psarc`), a few hundred KB, and leaves the game's archives alone. For a game without its patch, it writes the game's own archive whole, with the mods in it.
