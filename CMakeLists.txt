@@ -24,6 +24,7 @@ add_executable(soundshaper
   src/psarc.c
   src/edits.c
   src/mods.c
+  src/json.c
   src/text.c
 )
 

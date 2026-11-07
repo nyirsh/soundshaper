@@ -6,14 +6,21 @@
 /*
  * Mods are folders in the mods folder (ux0:data/soundshaper/ on the Vita), applied in the order of their names. Inside one, every file
  * is at the path it has in the game's archives: a plain file replaces the one there, or is added; a file ending in .edit changes part
- * of the one there (see edits.h). mod.txt at its top is not a game file: its first line is the mod's name.
+ * of the one there (see edits.h). mod.json at its top is not a game file: it says what the mod is (name, version, author, description),
+ * and every mod has to have one, or it is listed but cannot be installed.
  *
  * A mod is applied whole or not at all: when one of its edits cannot be made, nothing of it is, and it is said why.
  */
 typedef struct
 {
     char folder[256];
-    char title[128];
+    char title[128];        /* the mod's name, from its mod.json; its folder when it has no good one */
+    char version[32];       /* as mod.json writes the number */
+    char author[128];
+    char description[1024];
+    char category[64];      /* any text from mod.json, not empty */
+    int valid;              /* mod.json is there and complete; else the mod cannot be installed */
+    char error[128];        /* what is wrong with it, when it is not valid */
     int enabled;   /* chosen to be applied */
     int installed; /* in the installed list read last */
     int applied;   /* applied by the last build */
@@ -23,13 +30,23 @@ typedef struct
 int mods_list(const char *root, mod_info **mods, int *count);
 
 /*
- * An installed list (one mod folder a line): marks the mods it names installed, and enabled, and the others neither. Returns how
- * many of its mods are not among mods any more, and their folders, a line each, in missing.
+ * An installed list (a mods.json, as mods_write_installed writes it): marks the mods it names installed, and enabled, and the others
+ * neither. Mods are matched by name. Returns how many of its mods are not among mods any more, and their names, a line each, in missing.
  */
 int mods_read_installed(const char *path, mod_info *mods, int count, char *missing, size_t missing_len);
 
-/* The mods the last build applied, as an installed list: 0, or -1 when it cannot be written */
+/*
+ * The mods the last build applied, as the JSON the game's mod list reads:
+ *   { "mods": [ { "name": ..., "version": ..., "author": ..., "description": ..., "category": ... }, ... ] }
+ */
+int mods_make_json(const mod_info *mods, int count, buf *out);
+
+/* The same JSON as the installed list, at path: 0, or -1 when it cannot be written */
 int mods_write_installed(const char *path, const mod_info *mods, int count);
+
+/* What a mod has at its top to say what it is, and the file the build adds to the archive for the game to read */
+#define MODS_INFO_NAME "mod.json"
+#define MODS_LIST_NAME "mods.json"
 
 /* What a build made: mods applied, and those that were not, as they could not be */
 typedef struct
@@ -40,8 +57,9 @@ typedef struct
 /*
  * The enabled mods applied to the game's archives, written to out_path, and each mod's applied set. With only_changes, an archive of
  * just the files the mods change, for the game to read after its own (named as the game's archives name them); without, the patch
- * archive whole, with them in it. Files only the base archive has are taken from it (base may be null). When nothing is to change,
- * nothing is written and result->files is 0: the game is to have its own archives.
+ * archive whole, with them in it. Files only the base archive has are taken from it (base may be null). The archive also holds
+ * mods.json, listing the mods applied. When nothing is to change, nothing is written and result->files is 0: the game is to have its
+ * own archives.
  */
 int mods_build(const char *root, mod_info *mods, int count, const psarc *base, const psarc *patch, const char *out_path, int only_changes,
                mods_result *result, log_fn log, void *log_ctx, char *err, size_t err_len);

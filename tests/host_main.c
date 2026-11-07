@@ -1,7 +1,7 @@
 /*
  * The patcher's core on a computer, for testing:
- *   soundshaper-host <game_data.psarc> <patch_data001.psarc> <mods folder> <out.psarc> [mods.txt]
- * Applies the mods as the Vita app would, and writes the archive rePatch would be given. With mods.txt, the mods it lists are the ones
+ *   soundshaper-host <game_data.psarc> <patch_data001.psarc> <mods folder> <out.psarc> [mods.json]
+ * Applies the mods as the Vita app would, and writes the archive rePatch would be given. With mods.json, the mods it lists are the ones
  * applied (as the app shows them chosen), and it is written again with the ones that were; without it, every mod is.
  */
 #include <stdio.h>
@@ -18,7 +18,7 @@ static void print(void *ctx, const char *message)
 int main(int argc, char **argv)
 {
     if (argc != 5 && argc != 6) {
-        fprintf(stderr, "usage: %s <game_data.psarc> <patch_data001.psarc> <mods folder> <out.psarc> [mods.txt]\n", argv[0]);
+        fprintf(stderr, "usage: %s <game_data.psarc> <patch_data001.psarc> <mods folder> <out.psarc> [mods.json]\n", argv[0]);
         return 2;
     }
     char err[512];
@@ -37,10 +37,13 @@ int main(int argc, char **argv)
         int gone = mods_read_installed(argv[5], mods, count, missing, sizeof(missing));
         if (gone) printf("installed, but no longer there: %s\n", missing);
     } else {
-        for (int i = 0; i < count; i++) mods[i].enabled = 1;
+        for (int i = 0; i < count; i++) mods[i].enabled = mods[i].valid;
     }
-    for (int i = 0; i < count; i++)
+    for (int i = 0; i < count; i++) {
         printf("mod %s (%s)%s%s\n", mods[i].folder, mods[i].title, mods[i].enabled ? " - chosen" : "", mods[i].installed ? ", installed" : "");
+        if (mods[i].valid) printf("    [%s] by %s, version %s: %s\n", mods[i].category, mods[i].author, mods[i].version, mods[i].description);
+        else printf("    cannot be installed: %s\n", mods[i].error);
+    }
 
     mods_result result;
     /* SOUNDSHAPER_ONLY_CHANGES=1: an archive of only the changed files, as the app writes for a patched game */

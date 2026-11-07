@@ -1,4 +1,0 @@
-Speedrun timer
-Shows a running timer at the top right while you play a level: the time since you spawned, as the pause menu shows it.
-Not shown in the editor or while a level loads. Where exactly it sits and how big it is still needs checking on a Vita.
-Changes Platformer/Main.gm.
