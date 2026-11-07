@@ -1,0 +1,16 @@
+@@ after
+proc.configure({popup});
+            };
+
+@@ insert
+
+button = this.addSettingsButton(_("Mods"));
+button.onButtonRelease = function() {
+    local popup = MakeModsPopupTable();
+    local proc = GameSystem.runProcess("Platformer_PopupProcess");
+    proc.configure({popup});
+};
+
+this.addButtonInput(this.settingsButtonList);
+
+@@ end

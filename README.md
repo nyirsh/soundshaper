@@ -2,7 +2,7 @@
 
 Mods for Sound Shapes on the PS Vita, installed with [rePatch](https://github.com/dots-tb/rePatch-reDux0).
 
-SoundShaper reads the game's own archives, as the system decrypts them, applies the mods you choose, and installs the result where rePatch loads it from. Next to it, `ux0:rePatch/<title ID>/mods.txt` lists the mods installed. Nothing of the game's own install is changed. Every install starts again from the game's archives, so turning a mod off and installing again removes it.
+SoundShaper reads the game's own archives, as the system decrypts them, applies the mods you choose, and installs the result where rePatch loads it from. Next to it, `ux0:rePatch/<title ID>/mods.json` lists the mods installed (the same list is put inside the archive too, as `mods.json`, for a mod that shows the list in the game). Nothing of the game's own install is changed. Every install starts again from the game's archives, so turning a mod off and installing again removes it.
 
 The patched game reads up to four patch archives, `patch_data001.psarc` to `patch_data004.psarc`, each over the ones before. So for a patched game, SoundShaper writes an archive of its own with only the files the mods change, as the next number the game does not use (normally `ux0:rePatch/<title ID>/game_data/patch_data002.psarc`), a few hundred KB, and leaves the game's archives alone. For a game without its patch, it writes the game's own archive whole, with the mods in it.
 
@@ -19,12 +19,12 @@ Some example mods are already present in [mods](/mods/), go check them out!
 
 ## Using it
 
-The list shows every mod in `ux0:data/soundshaper/`, with the already installed ones for the selected version game pre-chosen (as stated by its own `ux0:rePatch/TITLEID/mods.txt`).
+The list shows every mod in `ux0:data/soundshaper/`, and under it the selected mod's author, version and description, with the already installed ones for the selected version game pre-chosen (as stated by its own `ux0:rePatch/TITLEID/mods.json`).
 
 | Button                 |                                                                                          |
 | ---------------------- | ---------------------------------------------------------------------------------------- |
 | **D-pad / left stick** | Moves through the list.                                                                  |
-| **X**                  | Toggle a mod.                                                                            |
+| **X**                  | Toggle a mod (not one whose `mod.json` is missing or incomplete: it is shown in red).    |
 | **Square**             | Change game version to mod, only shown when more than one copy of the game is installed. |
 | **SELECT**             | Reaload the mods folder again.                                                           |
 | **START**              | Install the mods. Shown only when what is chosen differs from what is installed.         |
@@ -38,14 +38,33 @@ Each mod is a folder in `ux0:data/soundshaper/`. Mods are applied in the order o
 ```
 ux0:data/soundshaper/
   news-image-fix/
-    mod.txt                                                  first line: the mod's name, as the app shows it
+    mod.json                                                 the mod's name, version, author and description (required)
     Platformer/MainMenu5/CommunityScreenSidePanel.gm.edit    changes part of that script
   my-banner/
     Platformer/images/bannerHome.png                         replaces that file, or adds it if the game has none
 ```
 
+- **`mod.json`** is says what the mod is, and every mod must have one (see below).
 - **A plain file** replaces the game's file at that path, or is added if the game doesn't have it.
 - **A file ending in `.edit`** changes part of the game's file at that path (the path without `.edit`).
+
+### `mod.json`
+
+```json
+{ "name": "Mod list", "version": 0, "author": "ture", "description": "Shows the installed mods in the game.", "category": "qol" }
+```
+
+Required: `name` (text, not empty), `version` (a number), `author` and `description` (text), and `category` (text, not empty). The category can be one of the following: `qol`, `cheat`, `custom_content`, `unused_content`, `debug` or `graphics`  or `other`; it is shown in the app and written to `mods.json`. A mod without a `mod.json`, or with one that is not valid JSON or leaves one of them out, is still listed, but in red with what is wrong, and cannot be chosen. Mods are told apart by their `name`, so keep it unique.
+
+When mods are installed, the archive gets a `mods.json` with the ones that were applied, in the order they were applied, for the game to read:
+
+```json
+{
+  "mods": [
+    { "name": "Mod list", "version": 0, "author": "ture", "description": "...", "category": "qol" }
+  ]
+}
+```
 
 A file that only the base game has can be edited or replaced too. The result goes into the patch archive (if it exists), which the game reads first.
 
@@ -109,7 +128,7 @@ That makes `build/soundshaper.vpk`.
 `tests/host_main.c` runs the same mod logic on a computer, on archives copied from the game:
 
 ```
-soundshaper-host game_data.psarc patch_data001.psarc <mods folder> out.psarc [mods.txt]
+soundshaper-host game_data.psarc patch_data001.psarc <mods folder> out.psarc [mods.json]
 ```
 
 With `SOUNDSHAPER_ONLY_CHANGES=1` set, it writes an archive of only the changed files, as the app does for a patched game.

@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "edits.h"
+#include "json.h"
 
 static int compare_names(const void *a, const void *b)
 {
@@ -22,6 +23,98 @@ static int ends_with(const char *s, const char *suffix)
 static int compare_mods(const void *a, const void *b)
 {
     return strcmp(((const mod_info *)a)->folder, ((const mod_info *)b)->folder);
+}
+
+/* What mod.json said, and which of the four it said */
+enum { HAS_NAME = 1, HAS_VERSION = 2, HAS_AUTHOR = 4, HAS_DESCRIPTION = 8, HAS_CATEGORY = 16 };
+
+/* A string field's value, when the value is a string; any other kind of value is skipped, and not counted as there */
+static int string_field(json_cursor *c, char *out, size_t cap)
+{
+    if (json_peek(c) != '"') return json_skip_value(c) < 0 ? -1 : 0;
+    return json_string(c, out, cap) < 0 ? -1 : 1;
+}
+
+/* A mod's object at the cursor, read into m (its name into title). Which fields it has, or -1 when it is not well-formed JSON */
+static int parse_info(json_cursor *c, mod_info *m)
+{
+    int seen = 0;
+    if (json_expect(c, '{') < 0) return -1;
+    if (json_peek(c) == '}') { c->p++; return 0; }
+    for (;;) {
+        char key[32];
+        int r;
+        if (json_string(c, key, sizeof(key)) < 0 || json_expect(c, ':') < 0) return -1;
+        if (strcmp(key, "name") == 0) {
+            if ((r = string_field(c, m->title, sizeof(m->title))) < 0) return -1;
+            if (r && m->title[0]) seen |= HAS_NAME;
+        } else if (strcmp(key, "author") == 0) {
+            if ((r = string_field(c, m->author, sizeof(m->author))) < 0) return -1;
+            if (r) seen |= HAS_AUTHOR;
+        } else if (strcmp(key, "description") == 0) {
+            if ((r = string_field(c, m->description, sizeof(m->description))) < 0) return -1;
+            if (r) seen |= HAS_DESCRIPTION;
+        } else if (strcmp(key, "category") == 0) {
+            /* Any text, but there has to be some */
+            if ((r = string_field(c, m->category, sizeof(m->category))) < 0) return -1;
+            if (r && m->category[0]) seen |= HAS_CATEGORY;
+        } else if (strcmp(key, "version") == 0) {
+            if (json_peek(c) == '-' || (json_peek(c) >= '0' && json_peek(c) <= '9')) {
+                if (json_number(c, m->version, sizeof(m->version)) < 0) return -1;
+                seen |= HAS_VERSION;
+            } else if (json_skip_value(c) < 0) {
+                return -1;
+            }
+        } else if (json_skip_value(c) < 0) {
+            return -1;
+        }
+        char next = json_peek(c);
+        if (!next) return -1;
+        c->p++;
+        if (next == '}') return seen;
+        if (next != ',') return -1;
+    }
+}
+
+/* Reads a mod's mod.json: m->valid and m->title, version, author and description, or m->error saying what is wrong */
+static void read_info(const char *path, mod_info *m)
+{
+    buf text = { 0 };
+    m->valid = 0;
+    if (read_file(path, &text) < 0) {
+        snprintf(m->error, sizeof(m->error), MODS_INFO_NAME " is missing");
+        buf_free(&text);
+        return;
+    }
+    mod_info info;
+    memset(&info, 0, sizeof(info));
+    json_cursor c;
+    json_init(&c, text.data, text.len);
+    int seen = parse_info(&c, &info);
+    if (seen >= 0 && json_peek(&c) != 0) seen = -1; /* something after the object */
+    buf_free(&text);
+
+    if (seen < 0) {
+        snprintf(m->error, sizeof(m->error), MODS_INFO_NAME " is not valid JSON");
+    } else if (!(seen & HAS_NAME)) {
+        snprintf(m->error, sizeof(m->error), MODS_INFO_NAME " has no \"name\"");
+    } else if (!(seen & HAS_VERSION)) {
+        snprintf(m->error, sizeof(m->error), MODS_INFO_NAME " has no \"version\" number");
+    } else if (!(seen & HAS_AUTHOR)) {
+        snprintf(m->error, sizeof(m->error), MODS_INFO_NAME " has no \"author\"");
+    } else if (!(seen & HAS_DESCRIPTION)) {
+        snprintf(m->error, sizeof(m->error), MODS_INFO_NAME " has no \"description\"");
+    } else if (!(seen & HAS_CATEGORY)) {
+        snprintf(m->error, sizeof(m->error), MODS_INFO_NAME " has no \"category\"");
+    } else {
+        snprintf(m->category, sizeof(m->category), "%s", info.category);
+        snprintf(m->title, sizeof(m->title), "%s", info.title);
+        snprintf(m->version, sizeof(m->version), "%s", info.version);
+        snprintf(m->author, sizeof(m->author), "%s", info.author);
+        snprintf(m->description, sizeof(m->description), "%s", info.description);
+        m->valid = 1;
+        m->error[0] = 0;
+    }
 }
 
 int mods_list(const char *root, mod_info **mods, int *count)
@@ -44,13 +137,8 @@ int mods_list(const char *root, mod_info **mods, int *count)
         snprintf(m->folder, sizeof(m->folder), "%s", name);
         snprintf(m->title, sizeof(m->title), "%s", name);
 
-        buf about = { 0 };
-        snprintf(path, sizeof(path), "%s/%s/mod.txt", root, name);
-        if (read_file(path, &about) == 0 && about.len) {
-            size_t n = strcspn(about.data, "\r\n");
-            if (n) snprintf(m->title, sizeof(m->title), "%.*s", (int)n, about.data);
-        }
-        buf_free(&about);
+        snprintf(path, sizeof(path), "%s/%s/" MODS_INFO_NAME, root, name);
+        read_info(path, m);
     }
     free(entries);
     qsort(*mods, *count, sizeof(mod_info), compare_mods);
@@ -61,39 +149,102 @@ int mods_read_installed(const char *path, mod_info *mods, int count, char *missi
 {
     for (int i = 0; i < count; i++) mods[i].installed = mods[i].enabled = 0;
     if (missing_len) missing[0] = 0;
-    buf list = { 0 };
-    if (read_file(path, &list) < 0) return 0;
+    buf text = { 0 };
+    if (read_file(path, &text) < 0) return 0;
 
     int not_found = 0;
-    const char *line = list.data;
-    while (line && *line) {
-        size_t n = strcspn(line, "\r\n");
-        if (n) {
-            int found = 0;
-            for (int i = 0; i < count; i++) {
-                if (n != strlen(mods[i].folder) || strncmp(line, mods[i].folder, n) != 0) continue;
-                mods[i].installed = mods[i].enabled = found = 1;
+    json_cursor c;
+    json_init(&c, text.data, text.len);
+    if (json_expect(&c, '{') == 0 && json_peek(&c) != '}') {
+        for (;;) {
+            char key[32];
+            if (json_string(&c, key, sizeof(key)) < 0 || json_expect(&c, ':') < 0) break;
+            if (strcmp(key, "mods") == 0 && json_peek(&c) == '[') {
+                c.p++;
+                while (json_peek(&c) == '{') {
+                    mod_info info;
+                    memset(&info, 0, sizeof(info));
+                    int seen = parse_info(&c, &info);
+                    if (seen < 0) break;
+                    if (seen & HAS_NAME) {
+                        int found = 0;
+                        for (int i = 0; i < count; i++) {
+                            if (!mods[i].valid || strcmp(mods[i].title, info.title) != 0) continue;
+                            mods[i].installed = mods[i].enabled = found = 1;
+                        }
+                        if (!found) {
+                            size_t used = strlen(missing);
+                            if (used + strlen(info.title) + 2 < missing_len)
+                                snprintf(missing + used, missing_len - used, "%s%s", used ? "\n" : "", info.title);
+                            not_found++;
+                        }
+                    }
+                    if (json_peek(&c) != ',') break;
+                    c.p++;
+                }
+                break;
             }
-            if (!found) {
-                size_t used = strlen(missing);
-                if (used + n + 2 < missing_len) snprintf(missing + used, missing_len - used, "%s%.*s", used ? "\n" : "", (int)n, line);
-                not_found++;
-            }
+            if (json_skip_value(&c) < 0 || json_peek(&c) != ',') break;
+            c.p++;
         }
-        line += n;
-        while (*line == '\r' || *line == '\n') line++;
     }
-    buf_free(&list);
+    buf_free(&text);
     return not_found;
+}
+
+/* A string as JSON writes it, in quotes */
+static int append_json_string(buf *b, const char *s)
+{
+    if (buf_append(b, "\"", 1) < 0) return -1;
+    for (; *s; s++) {
+        char piece[8];
+        switch (*s) {
+        case '"': snprintf(piece, sizeof(piece), "\\\""); break;
+        case '\\': snprintf(piece, sizeof(piece), "\\\\"); break;
+        case '\n': snprintf(piece, sizeof(piece), "\\n"); break;
+        case '\r': snprintf(piece, sizeof(piece), "\\r"); break;
+        case '\t': snprintf(piece, sizeof(piece), "\\t"); break;
+        default:
+            if ((unsigned char)*s < 0x20) snprintf(piece, sizeof(piece), "\\u%04x", (unsigned)(unsigned char)*s);
+            else { piece[0] = *s; piece[1] = 0; }
+        }
+        if (buf_append(b, piece, strlen(piece)) < 0) return -1;
+    }
+    return buf_append(b, "\"", 1);
+}
+
+static int append_text(buf *b, const char *s)
+{
+    return buf_append(b, s, strlen(s));
+}
+
+int mods_make_json(const mod_info *mods, int count, buf *out)
+{
+    int first = 1;
+    if (buf_set(out, "", 0) < 0 || append_text(out, "{\n  \"mods\": [") < 0) return -1;
+    for (int i = 0; i < count; i++) {
+        if (!mods[i].applied) continue;
+        if (append_text(out, first ? "\n    { \"name\": " : ",\n    { \"name\": ") < 0 || append_json_string(out, mods[i].title) < 0 ||
+            append_text(out, ", \"version\": ") < 0 || append_text(out, mods[i].version) < 0 ||
+            append_text(out, ", \"author\": ") < 0 || append_json_string(out, mods[i].author) < 0 ||
+            append_text(out, ", \"description\": ") < 0 || append_json_string(out, mods[i].description) < 0 ||
+            append_text(out, ", \"category\": ") < 0 || append_json_string(out, mods[i].category) < 0 ||
+            append_text(out, " }") < 0)
+            return -1;
+        first = 0;
+    }
+    return append_text(out, first ? "]\n}\n" : "\n  ]\n}\n");
 }
 
 int mods_write_installed(const char *path, const mod_info *mods, int count)
 {
-    FILE *f = fopen(path, "w");
-    if (!f) return -1;
-    for (int i = 0; i < count; i++)
-        if (mods[i].applied) fprintf(f, "%s\n", mods[i].folder);
-    return fclose(f) == 0 ? 0 : -1;
+    buf json = { 0 };
+    if (mods_make_json(mods, count, &json) < 0) { buf_free(&json); return -1; }
+    FILE *f = fopen(path, "wb");
+    if (!f) { buf_free(&json); return -1; }
+    int ok = fwrite(json.data, 1, json.len, f) == json.len;
+    buf_free(&json);
+    return fclose(f) == 0 && ok ? 0 : -1;
 }
 
 /* ---- The files a mod has ---- */
@@ -255,7 +406,7 @@ static int apply_mod(const char *folder, overlay *o, const psarc *base, const ps
         for (int i = 0; i < l.count; i++) {
             const char *relative = l.paths[i];
             int is_edit = ends_with(relative, ".edit");
-            if (is_edit != pass || strcmp(relative, "mod.txt") == 0) continue;
+            if (is_edit != pass || strcmp(relative, MODS_INFO_NAME) == 0) continue;
 
             char target[1024], key[1024], full[1024];
             snprintf(target, sizeof(target), "%.*s", (int)(strlen(relative) - (is_edit ? 5 : 0)), relative);
@@ -285,7 +436,7 @@ static int apply_mod(const char *folder, overlay *o, const psarc *base, const ps
         }
     }
     if (*files == 0) {
-        snprintf(err, err_len, "it has no game files, only %s", l.count ? "mod.txt" : "an empty folder");
+        snprintf(err, err_len, "it has no game files, only %s", l.count ? MODS_INFO_NAME : "an empty folder");
         goto done;
     }
     result = 0;
@@ -315,6 +466,11 @@ int mods_build(const char *root, mod_info *mods, int count, const psarc *base, c
 
     for (int m = 0; m < count; m++) {
         if (!mods[m].enabled) continue;
+        if (!mods[m].valid) {
+            result->failed++;
+            logf_(log, log_ctx, "Skipped %s: %s", mods[m].title, mods[m].error);
+            continue;
+        }
         char folder[1024], why[512];
         snprintf(folder, sizeof(folder), "%s/%s", root, mods[m].folder);
         if (overlay_copy(&saved, &o) < 0) { snprintf(err, err_len, "out of memory"); goto done; }
@@ -338,6 +494,19 @@ int mods_build(const char *root, mod_info *mods, int count, const psarc *base, c
     if (o.count == 0) {
         status = 0;
         goto done;
+    }
+
+    /* The list of what was applied, for the game's own mod list to read */
+    {
+        buf list = { 0 };
+        item *it = 0;
+        if (mods_make_json(mods, count, &list) < 0 || !(it = overlay_put(&o, MODS_LIST_NAME, MODS_LIST_NAME)) ||
+            buf_copy(&it->data, &list) < 0) {
+            buf_free(&list);
+            snprintf(err, err_len, "out of memory");
+            goto done;
+        }
+        buf_free(&list);
     }
 
     changes = calloc(o.count + 1, sizeof(psarc_change));

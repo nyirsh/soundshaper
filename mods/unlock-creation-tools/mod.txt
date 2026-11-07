@@ -1,4 +1,0 @@
-Unlock all creation tools
-Every object in the level editor is unlocked, without playing through the campaign for them, through the switch the developers left for their own builds.
-Nothing changes in your save: remove the mod and things are locked again. It also unlocks the objects other mods add to the editor.
-Changes Platformer/SaveDataHelper.gm.

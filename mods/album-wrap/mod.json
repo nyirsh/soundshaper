@@ -1,0 +1,7 @@
+{
+  "name": "Album wrap-around",
+  "version": 1,
+  "author": "metra",
+  "description": "In the campaign, going past the last album wraps to the first, and back from the first goes to the last. Also tidies some whitespace in the album screen script. Changes Platformer/MainMenu5/CampaignScreenAlbumSelect.gm.",
+  "category": "qol"
+}

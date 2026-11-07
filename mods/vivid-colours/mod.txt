@@ -1,3 +1,0 @@
-Vivid colours
-Every colour in the game made 35% more saturated, keeping its hue and brightness, so levels look punchier but nothing changes meaning (danger stays red).
-A full replacement of Platformer/colours.dat, made from the patch's version of it.

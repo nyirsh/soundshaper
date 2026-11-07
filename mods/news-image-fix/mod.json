@@ -1,0 +1,7 @@
+{
+  "name": "News image fix",
+  "version": 1,
+  "author": "nyirsh",
+  "description": "Draws the news image with this.customTexture, and takes it from vitaImage.",
+  "category": "qol"
+}

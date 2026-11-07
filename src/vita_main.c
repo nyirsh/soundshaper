@@ -15,7 +15,8 @@
 #define MODS_ROOT "ux0:data/soundshaper"
 #define BASE_NAME "game_data.psarc"
 #define PATCH_NAME "patch_data001.psarc"
-#define INSTALLED_NAME "mods.txt"
+#define INSTALLED_NAME "mods.json"
+#define LEGACY_INSTALLED_NAME "mods.txt" /* what earlier versions wrote there; removed when found */
 
 #define SS_USA_TITLEID "PCSA00003"
 #define SS_EU_TITLEID "PCSF00076"
@@ -42,6 +43,14 @@ static const struct
 #define GOOD RGBA8(40, 125, 145, 255)
 #define BAD RGBA8(218, 87, 81, 255)
 #define CHANGED RGBA8(150, 118, 25, 255)
+
+/* The selected mod's author, version and description, in a panel of its own above the notes */
+#define DESC_SIZE 16
+#define DESC_LINES 4
+#define DESC_LINE_HEIGHT 19
+#define DESC_WIDTH 900
+#define DESC_LINE_LEN 200
+#define DESC_PANEL (12 + (1 + DESC_LINES) * DESC_LINE_HEIGHT)
 
 static int exists(const char *path)
 {
@@ -77,7 +86,7 @@ static void find_games(void)
 
 static mod_info *mods;
 static int mod_count, selected, scroll;
-static int missing_installed; /* mods mods.txt names whose folders are gone */
+static int missing_installed; /* mods mods.json names whose folders are gone */
 
 /* Whether the choice differs from what is installed */
 static int changed(void)
@@ -91,6 +100,130 @@ static int changed(void)
 }
 
 static void say_in(unsigned color, const char *message);
+
+static int panel_height(void)
+{
+    return mod_count ? DESC_PANEL : 0;
+}
+
+/* The bytes of s that fit in max_w pixels in this size, never part of a UTF-8 character: at least one character */
+static size_t fit_prefix(const char *s, int size, int max_w)
+{
+    char piece[DESC_LINE_LEN];
+    size_t n = 0, best = 0;
+    while (s[n] && n + 1 < sizeof(piece))
+    {
+        n++;
+        while (s[n] && ((unsigned char)s[n] & 0xC0) == 0x80)
+            n++;
+        memcpy(piece, s, n);
+        piece[n] = 0;
+        if (text_width(size, piece) > max_w && best)
+            break;
+        best = n;
+    }
+    return best;
+}
+
+/*
+ * s wrapped to lines of at most max_w pixels, at spaces and at line breaks (a word longer than a line is broken). Up to max_lines go
+ * in lines; when there is more, the last ends in "...". Returns how many lines.
+ */
+static int wrap_text(const char *s, int size, int max_w, char lines[][DESC_LINE_LEN], int max_lines)
+{
+    int n = 0, more = 0;
+    char cur[DESC_LINE_LEN];
+    size_t cl = 0;
+    cur[0] = 0;
+#define PUSH_LINE()                                                  \
+    do                                                               \
+    {                                                                \
+        if (n < max_lines)                                           \
+            snprintf(lines[n], DESC_LINE_LEN, "%s", cur);            \
+        else                                                         \
+            more = 1;                                                \
+        n++;                                                         \
+        cur[0] = 0;                                                  \
+        cl = 0;                                                      \
+    } while (0)
+
+    while (*s && !more)
+    {
+        if (*s == '\n')
+        {
+            PUSH_LINE();
+            s++;
+            continue;
+        }
+        if (*s == ' ' || *s == '\r' || *s == '\t')
+        {
+            s++;
+            continue;
+        }
+        size_t wl = 0;
+        while (s[wl] && s[wl] != ' ' && s[wl] != '\n' && s[wl] != '\r' && s[wl] != '\t')
+            wl++;
+        char word[DESC_LINE_LEN];
+        while (wl > 0 && !more)
+        {
+            size_t take = wl < sizeof(word) - 1 ? wl : sizeof(word) - 1;
+            /* Never cut a UTF-8 character in two */
+            while (take < wl && take > 0 && ((unsigned char)s[take] & 0xC0) == 0x80)
+                take--;
+            memcpy(word, s, take);
+            word[take] = 0;
+            char joined[DESC_LINE_LEN * 2];
+            snprintf(joined, sizeof(joined), "%s%s%s", cur, cl ? " " : "", word);
+            if (strlen(joined) < DESC_LINE_LEN && text_width(size, joined) <= max_w)
+            {
+                snprintf(cur, sizeof(cur), "%s", joined);
+                cl = strlen(cur);
+                s += take;
+                wl -= take;
+            }
+            else if (cl)
+            {
+                PUSH_LINE();
+            }
+            else
+            {
+                /* A word wider than a whole line */
+                size_t part = fit_prefix(word, size, max_w);
+                memcpy(cur, word, part);
+                cur[part] = 0;
+                cl = part;
+                s += part;
+                wl -= part;
+                PUSH_LINE();
+            }
+        }
+    }
+    if (!more && cl)
+        PUSH_LINE();
+#undef PUSH_LINE
+    if (more)
+    {
+        /* The last line shown ends in "...", cut back until it fits */
+        char *last = lines[max_lines - 1];
+        size_t len = strlen(last);
+        for (;;)
+        {
+            char with[DESC_LINE_LEN + 4];
+            snprintf(with, sizeof(with), "%s...", last);
+            if (text_width(size, with) <= max_w || len == 0)
+            {
+                snprintf(last, DESC_LINE_LEN, "%s", with);
+                break;
+            }
+            do
+                len--;
+            while (len > 0 && ((unsigned char)last[len] & 0xC0) == 0x80);
+            last[len] = 0;
+        }
+        return max_lines;
+    }
+    return n < max_lines ? n : max_lines;
+}
 
 /* The mods, chosen as the current game has them installed; or, with keep_choice, as they were chosen */
 static void load_mods(int keep_choice)
@@ -168,7 +301,7 @@ static int note_count(void)
 static int visible_rows(void)
 {
     int notes = note_count();
-    int bottom = BAR_Y - 6 - (notes ? notes * NOTE_HEIGHT + 8 : 0);
+    int bottom = BAR_Y - 6 - (notes ? notes * NOTE_HEIGHT + 8 : 0) - panel_height();
     int rows = (bottom - (LIST_TOP - 20)) / ROW_HEIGHT;
     return rows < 1 ? 1 : rows;
 }
@@ -403,7 +536,10 @@ static void draw(void)
     {
         int y = LIST_TOP, rows = visible_rows();
         if (mod_count == 0)
+        {
             text_draw(30, y, MUTED, 20, "No mods: put each in a folder of its own in " MODS_ROOT "/");
+            text_draw(30, y + ROW_HEIGHT, MUTED, 17, "Every mod needs a mod.json: name, version, author, description and category.");
+        }
         for (int i = scroll; i < mod_count && i < scroll + rows; i++, y += ROW_HEIGHT)
         {
             const mod_info *m = &mods[i];
@@ -411,9 +547,37 @@ static void draw(void)
                 vita2d_draw_rectangle(22, y - 20, 916, 26, SELECTION);
             unsigned color = i == selected ? SELECTED_TEXT : TEXT;
             text_drawf(30, y, color, 20, "%s %s", m->enabled ? "[x]" : "[  ]", m->title);
+            /* A mod without a good mod.json cannot be chosen: what is wrong with it is at the right, in red */
+            if (!m->valid)
+                text_draw(930 - text_width(16, m->error), y, BAD, 16, m->error);
             /* Its folder, at the right, when its name is not that already: taupe, or a dimmed beige on the bar */
-            if (strcmp(m->title, m->folder) != 0)
+            else if (strcmp(m->title, m->folder) != 0)
                 text_draw(930 - text_width(16, m->folder), y, i == selected ? SELECTED_FOLDER : MUTED, 16, m->folder);
+        }
+        /* The selected mod's author, version and description, above the notes */
+        if (mod_count && selected < mod_count)
+        {
+            const mod_info *m = &mods[selected];
+            int notes = note_count();
+            int top = BAR_Y - 6 - (notes ? notes * NOTE_HEIGHT + 8 : 0) - DESC_PANEL;
+            vita2d_draw_rectangle(22, top, 916, 1, MUTED);
+            if (m->valid)
+            {
+                char lines[DESC_LINES][DESC_LINE_LEN];
+                int n = wrap_text(m->description, DESC_SIZE, DESC_WIDTH, lines, DESC_LINES);
+                text_drawf(30, top + 24, GOOD, DESC_SIZE, "By %s   |   Version %s   |   %s", m->author, m->version, m->category);
+                for (int l = 0; l < n; l++)
+                    text_draw(30, top + 24 + (l + 1) * DESC_LINE_HEIGHT, TEXT, DESC_SIZE, lines[l]);
+                if (n == 0)
+                    text_draw(30, top + 24 + DESC_LINE_HEIGHT, MUTED, DESC_SIZE, "No description.");
+            }
+            else
+            {
+                text_draw(30, top + 24, BAD, DESC_SIZE, "This mod cannot be installed:");
+                text_draw(30, top + 24 + DESC_LINE_HEIGHT, TEXT, DESC_SIZE, m->error);
+                text_draw(30, top + 24 + 2 * DESC_LINE_HEIGHT, MUTED, DESC_SIZE,
+                          "It needs a mod.json with a name, version number, author, description and category.");
+            }
         }
         /* The notes, the newest last, ending just above the bar */
         int note_y = BAR_Y - 10 - (note_count() - 1) * NOTE_HEIGHT;
@@ -595,7 +759,16 @@ static int remove_archives(const char *folder, const char *relative, int depth)
     return removed;
 }
 
-/* Everything SoundShaper installed for the game: its archives and mods.txt, each said as it is deleted */
+/* The installed list earlier versions wrote, a mods.txt: not used any more, so it goes, quietly */
+static void remove_legacy_list(const char *id)
+{
+    char path[128];
+    snprintf(path, sizeof(path), "ux0:rePatch/%s/" LEGACY_INSTALLED_NAME, id);
+    if (exists(path))
+        remove(path);
+}
+
+/* Everything SoundShaper installed for the game: its archives and mods.json, each said as it is deleted */
 static void remove_installed(const char *id)
 {
     char folder[128], list[128];
@@ -610,6 +783,7 @@ static void remove_installed(const char *id)
         remove(list);
         removed++;
     }
+    remove_legacy_list(id);
     if (!removed)
         say_in(TEXT, "Nothing of SoundShaper's was installed.");
 }
@@ -823,7 +997,8 @@ static void install(void)
     }
     replaced = 1;
     if (mods_write_installed(list, mods, mod_count) < 0)
-        say_in(BAD, "mods.txt could not be written.");
+        say_in(BAD, "mods.json could not be written.");
+    remove_legacy_list(id);
     {
         char message[160];
         snprintf(message, sizeof(message), "Installed %d mod%s%s.", result.applied, result.applied == 1 ? "" : "s",
@@ -915,7 +1090,7 @@ int main(void)
                 scroll = selected - rows + 1;
             if (scroll > 0 && mod_count - scroll < rows)
                 scroll = mod_count > rows ? mod_count - rows : 0;
-            if ((pressed & SCE_CTRL_CROSS) && mod_count)
+            if ((pressed & SCE_CTRL_CROSS) && mod_count && mods[selected].valid)
                 mods[selected].enabled = !mods[selected].enabled;
             if (pressed & SCE_CTRL_SELECT)
                 load_mods(1);
