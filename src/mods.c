@@ -173,6 +173,14 @@ static int parse_info(json_cursor *c, mod_info *m)
                 if ((r = string_field(c, m->changelog, sizeof(m->changelog))) < 0) return -1;
                 if (!r) why = "is not text";
             }
+        } else if (strcmp(key, "repositoryUrl") == 0) {
+            /* Not needed: text, or null */
+            if (json_peek(c) == 'n') {
+                if (json_skip_value(c) < 0) return -1;
+            } else {
+                if ((r = string_field(c, m->repository_url, sizeof(m->repository_url))) < 0) return -1;
+                if (!r) why = "is not text";
+            }
         } else if (strcmp(key, "screenshots") == 0) {
             /* Not needed: a list of paths in the mod's folder, or null */
             if (json_peek(c) == 'n') {
@@ -540,8 +548,12 @@ int mods_make_json(const mod_info *mods, int count, buf *out)
         }
         if (append_text(out, "], \"entities\": ") < 0 || append_json_list(out, &m->entities[0][0], sizeof(m->entities[0]), m->entity_count) < 0 ||
             append_text(out, ", \"dependencies\": ") < 0 ||
-            append_json_list(out, &m->dependencies[0][0], sizeof(m->dependencies[0]), m->dependency_count) < 0 ||
-            append_text(out, " }") < 0)
+            append_json_list(out, &m->dependencies[0][0], sizeof(m->dependencies[0]), m->dependency_count) < 0)
+            return -1;
+        if (m->repository_url[0] &&
+            (append_text(out, ", \"repositoryUrl\": ") < 0 || append_json_string(out, m->repository_url) < 0))
+            return -1;
+        if (append_text(out, " }") < 0)
             return -1;
         first = 0;
     }

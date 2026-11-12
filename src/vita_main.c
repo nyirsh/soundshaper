@@ -680,6 +680,13 @@ static void open_details(int index)
         details_add("", TEXT, width);
     }
     details_add(m->description[0] ? m->description : "No description.", m->description[0] ? TEXT : MUTED, width);
+    if (m->repository_url[0])
+    {
+        char source[MOD_URL_LEN + 16];
+        snprintf(source, sizeof(source), "Source: %s", m->repository_url);
+        details_add("", TEXT, width);
+        details_add(source, MUTED, width);
+    }
     if (m->changelog[0])
     {
         char heading[64];

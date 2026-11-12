@@ -50,6 +50,7 @@ int main(int argc, char **argv)
             printf("    %s [%s] by %s, version %s, for %s: %s\n", mods[i].id, mods[i].category, mods[i].author, mods[i].version, platforms,
                    mods[i].description);
             for (int d = 0; d < mods[i].dependency_count; d++) printf("    needs %s\n", mods[i].dependencies[d]);
+            if (mods[i].repository_url[0]) printf("    source at %s\n", mods[i].repository_url);
             for (int e = 0; e < mods[i].entity_count; e++) printf("    adds entity %s\n", mods[i].entities[e]);
         }
         else printf("    cannot be installed: %s\n", mods[i].error);
