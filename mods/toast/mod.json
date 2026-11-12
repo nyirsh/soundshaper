@@ -3,7 +3,7 @@
   "id": "toast",
   "version": 1,
   "author": "turecross321",
-  "description": "Gives other mods an API to show short pop-up messages in the corner of the screen, on every platform.",
+  "description": "Gives other mods an API to show short pop-up messages in the corner of the screen.",
   "category": "other",
   "platforms": ["ps3", "psvita", "ps4", "rpcs3", "openegg"],
   "entities": []
