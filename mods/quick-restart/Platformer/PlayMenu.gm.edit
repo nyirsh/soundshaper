@@ -1,0 +1,20 @@
+# Circle restarts the level, as the pause menu's Retry button does (Platformer/PauseProcessBase.gm)
+
+@@ before any-indent
+if (DEBUG_KEYS_ON && ((Input.isKeyPressed(JOYSTICK0_SELECT)&&kc==JOYSTICK0_TRIANGLE) || kc==KEYBOARD_F1)) {
+@@ insert
+// quick-restart: Circle restarts the level, the same way the pause menu's Retry does.
+// Not while R1 and Triangle are held: R1 + Triangle + Circle is the no-clip cheat.
+if (kc == JOYSTICK0_CIRCLE && !gameProcess.inMenuMode
+    && !(Input.isKeyPressed(JOYSTICK0_R1) && Input.isKeyPressed(JOYSTICK0_TRIANGLE))) {
+    local mainProcess = GameSystem.getProcess("Platformer_Main");
+    if (?mainProcess) {
+        mainProcess.userResetLevel();
+        local statsProcess = GameSystem.getProcess("Platformer_StatsProcess");
+        if (?statsProcess) {
+            statsProcess.clearLevelStats();
+        }
+        mainProcess.setGlobalVolume(1);
+    }
+}
+@@ end

@@ -1,0 +1,10 @@
+{
+  "name": "Quick restart",
+  "id": "quick-restart",
+  "version": 1,
+  "author": "turecross321",
+  "description": "Press circle to immediately restart level.",
+  "category": "qol",
+  "platforms": ["ps3", "psvita", "ps4", "rpcs3", "openegg"],
+  "entities": []
+}
