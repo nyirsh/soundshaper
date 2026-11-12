@@ -1,0 +1,7 @@
+# Loads the full campaign scores helpers with the game's other scripts
+
+@@ before
+global InitGame=function() {
+@@ insert
+GameMonkeyScript.loadScript("SoundShaper/FullCampaignScores.gm");
+@@ end

@@ -1,0 +1,13 @@
+# Exiting a campaign level from the pause menu posts the unfinished run's record too, as it does for community levels
+
+@@ find any-indent
+Watermelon_Record_Post(function() {}, null, 1, results.levelId, recordData); // create an empty inline function because we don't need to actually do anything
+}
+@@ replace
+Watermelon_Record_Post(function() {}, null, 1, results.levelId, recordData); // create an empty inline function because we don't need to actually do anything
+}
+// full-campaign-scores: campaign levels have no versionID, but a campaign leaderboard URL
+else if (this.gameProcess.mode == "play") {
+    FULLCAMPAIGNSCORES_Post(SAVEDATAHELPER_GetLevelData().leaderboardURL, recordData);
+}
+@@ end

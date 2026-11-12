@@ -1,0 +1,35 @@
+// SoundShaper full campaign scores (the full-campaign-scores mod).
+//
+// The game posts a campaign level's score to its leaderboard (global/~campaign:<name>) with only the packed score, as
+// "campaign levels don't have stat tracking" (WinScreenProcessBase.gm). Community levels post a record instead
+// (~record:/~level:<id>), with the deaths, completion, play time and gold too. This posts campaign levels' records the
+// same way, to /~level:<name>, which a server that has the campaign levels as levels takes as it takes the others.
+
+global FULLCAMPAIGNSCORES_PREFIX = "global/~campaign:";
+
+// The level id to post a record to, from a campaign level's leaderboard URL ("global/~campaign:<name>" gives
+// "/~level:<name>"); null for any other URL
+global FULLCAMPAIGNSCORES_LevelId = function(leaderboardURL) {
+    local prefix = FULLCAMPAIGNSCORES_PREFIX;
+    if (!?leaderboardURL || typeName(leaderboardURL) != "string") {
+        return null;
+    }
+    local n = prefix.Length();
+    local length = leaderboardURL.Length();
+    if (length <= n || leaderboardURL.Mid(0, n) != prefix) {
+        return null;
+    }
+    return "/~level:" + leaderboardURL.Mid(n, length - n);
+};
+
+// Posts the record of a campaign level's run (the game's recordData). Returns false, posting nothing, when the URL
+// is not a campaign level's, so the caller can do what the game did.
+global FULLCAMPAIGNSCORES_Post = function(leaderboardURL, recordData) {
+    local levelId = FULLCAMPAIGNSCORES_LevelId(leaderboardURL);
+    if (!?levelId) {
+        return false;
+    }
+    GameSystem.trace("full-campaign-scores: posting the record for ", levelId);
+    Watermelon_Record_Post(function() {}, null, 1, levelId, recordData);
+    return true;
+};

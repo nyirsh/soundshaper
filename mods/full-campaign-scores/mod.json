@@ -1,0 +1,10 @@
+{
+  "name": "Full campaign scores",
+  "id": "full-campaign-scores",
+  "version": 1,
+  "author": "turecross321",
+  "description": "Campaign levels send the server the same score data as community levels: deaths, completion, play time and gold.",
+  "category": "other",
+  "platforms": ["ps3", "psvita", "ps4", "rpcs3", "openegg"],
+  "entities": []
+}

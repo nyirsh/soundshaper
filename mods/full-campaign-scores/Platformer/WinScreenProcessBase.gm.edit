@@ -1,0 +1,11 @@
+# A campaign level's win posts its record (score, deaths, completion, play time, gold), as other levels' do, rather than
+# only its score to the leaderboard
+
+@@ find any-indent
+Watermelon_Leaderboard_Post(function() {}, null, 1, SAVEDATAHELPER_GetLevelData().leaderboardURL, score);
+@@ replace
+// full-campaign-scores: the whole record, as for other levels; the score alone when it is not a campaign URL
+if (!FULLCAMPAIGNSCORES_Post(SAVEDATAHELPER_GetLevelData().leaderboardURL, recordData)) {
+    Watermelon_Leaderboard_Post(function() {}, null, 1, SAVEDATAHELPER_GetLevelData().leaderboardURL, score);
+}
+@@ end
