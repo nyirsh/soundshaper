@@ -1,0 +1,14 @@
+// mod-status-toast: when the game starts, a toast saying how many mods were loaded, and by what
+// ("5 mods loaded through SoundShaper 1.30").
+
+local count = MODCORE_GetCount();
+local by = MODCORE_GetGeneratedBy();
+if (!?by) {
+    by = "SoundShaper";
+}
+
+local text = "" + count + " mods loaded through " + by;
+if (count == 1) {
+    text = "1 mod loaded through " + by;
+}
+TOAST_ShowTitled("Mod status", text, 4000);
