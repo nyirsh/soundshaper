@@ -78,14 +78,21 @@ void mods_platform_names(unsigned platforms, char *out, size_t len);
 int mods_read_installed(const char *path, mod_info *mods, int count, char *missing, size_t missing_len);
 
 /*
- * The mods the last build applied, in the order it applied them, as the JSON the game's mod list reads:
- *   { "mods": [ { "name": ..., "id": ..., "version": ..., "author": ..., "description": ..., "category": ...,
+ * The mods the last build applied, in the order it applied them, as the JSON the game's mod list reads, saying what made it:
+ *   { "generated_by": MODS_GENERATOR, "mods": [ { "name": ..., "id": ..., "version": ..., "author": ..., "description": ..., "category": ...,
  *                 "platforms": [...], "entities": [...], "dependencies": [...] }, ... ] }
  */
 int mods_make_json(const mod_info *mods, int count, buf *out);
 
 /* The same JSON as the installed list, at path: 0, or -1 when it cannot be written */
 int mods_write_installed(const char *path, const mod_info *mods, int count);
+
+/* What made the mods.json, as it says in "generated_by": the app and its version (CMake gives it; a build without, just the app) */
+#ifdef SOUNDSHAPER_VERSION
+#define MODS_GENERATOR "SoundShaper " SOUNDSHAPER_VERSION
+#else
+#define MODS_GENERATOR "SoundShaper"
+#endif
 
 /* What a mod has at its top to say what it is, and the file the build adds to the archive for the game to read */
 #define MODS_INFO_NAME "mod.json"

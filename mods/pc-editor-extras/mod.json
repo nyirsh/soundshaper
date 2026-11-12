@@ -5,6 +5,6 @@
   "author": "nyirsh",
   "description": "Adds the 32 objects the PC version's editor had and the Vita's does not, as a section of their own in the Objects page: a car and a bubble vehicle, invisible boxes, monkeys, post-it notes, tutorial messages and more. Only objects the Vita game itself defines, and none of the campaign's trophy or tutorial-reset logic. Install Unlock all creation tools too, or the new objects may show as locked. Changes Platformer/EntityMenuContents_AddedAll.gm.",
   "category": "unused_content",
-  "platforms": ["psvita"],
+  "platforms": ["ps3", "psvita", "ps4", "rpcs3", "openegg"],
   "entities": []
 }

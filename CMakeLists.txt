@@ -13,7 +13,7 @@ include("$ENV{VITASDK}/share/vita.cmake" REQUIRED)
 
 set(VITA_APP_NAME "SoundShaper")
 set(VITA_TITLEID "SSHP00001")
-set(VITA_VERSION "01.20")
+set(VITA_VERSION "01.30")
 
 set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -Wall -O2 -std=gnu99")
 
@@ -27,6 +27,10 @@ add_executable(soundshaper
   src/json.c
   src/text.c
 )
+
+# The version, as mods.json says what made it: 01.20 as 1.20
+string(REGEX REPLACE "^0+([0-9])" "\\1" SOUNDSHAPER_VERSION "${VITA_VERSION}")
+target_compile_definitions(soundshaper PRIVATE SOUNDSHAPER_VERSION="${SOUNDSHAPER_VERSION}")
 
 target_link_libraries(soundshaper
   vita2d

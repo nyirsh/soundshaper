@@ -5,6 +5,6 @@
   "author": "nyirsh",
   "description": "Every colour in the game made 35% more saturated, keeping its hue and brightness, so levels look punchier but nothing changes meaning (danger stays red). A full replacement of Platformer/colours.dat, made from the patch's version of it.",
   "category": "graphics",
-  "platforms": ["psvita"],
+  "platforms": ["ps3", "psvita", "ps4", "rpcs3", "openegg"],
   "entities": []
 }

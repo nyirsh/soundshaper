@@ -5,6 +5,6 @@
   "author": "nyirsh",
   "description": "Twice the room in the level editor: 600 screens instead of 300, an object budget of 200 instead of 100, and 150 objects selected at once instead of 75. The limits exist for the console's memory and speed: very big levels may load slowly or stutter, and may not open in an editor without this mod. Changes Platformer/TouchEditProcessBase.gm.",
   "category": "qol",
-  "platforms": ["psvita"],
+  "platforms": ["ps3", "psvita", "ps4", "rpcs3", "openegg"],
   "entities": []
 }

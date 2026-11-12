@@ -465,7 +465,9 @@ static int append_json_list(buf *b, const char *items, size_t size, int n)
 int mods_make_json(const mod_info *mods, int count, buf *out)
 {
     int first = 1;
-    if (buf_set(out, "", 0) < 0 || append_text(out, "{\n  \"mods\": [") < 0) return -1;
+    if (buf_set(out, "", 0) < 0 || append_text(out, "{\n  \"generated_by\": ") < 0 || append_json_string(out, MODS_GENERATOR) < 0 ||
+        append_text(out, ",\n  \"mods\": [") < 0)
+        return -1;
     /* In the order they were applied */
     for (int place = 1; place <= count; place++) {
         int i = 0;

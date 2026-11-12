@@ -18,16 +18,77 @@ global MakeModsPopupTable = function() {
         other = "Other"
     };
 
+    // display names for the platform keys in mods.json
+    local platNames = {
+        ps3 = "PS3",
+        psvita = "PS Vita",
+        ps4 = "PS4",
+        rpcs3 = "RPCS3",
+        openegg = "OpenEgg"
+    };
+
+    // a list of strings as "a, b, c", each shown as lookup has it (when it has it)
+    local joinList = function(list, lookup) {
+        local s = "";
+        local n = tableCount(list);
+        for (k = 0; k < n; k += 1) {
+            local v = list[k];
+            if (?lookup[v]) {
+                v = lookup[v];
+            }
+            if (k > 0) {
+                s = s + ", ";
+            }
+            s = s + v;
+        }
+        return s;
+    };
+
     // group the mods by category (categories appear in the order they're first seen)
     local catOrder = {};
     local catCount = 0;
     local catMods = {};
     local total = 0;
+    local entityTotal = 0;
+
+    // mod names by id, and the names of the mods that need each id.
+    // a mods.json from an older SoundShaper has no ids or lists, so all of it is checked for first
+    local namesById = {};
+    local neededBy = {};
+
+    // what made mods.json, as it says; one from an older SoundShaper does not
+    local generatedBy = "SoundShaper";
 
     local path = "mods.json";
     if (FILE_IsExists(path, FILEHELPER_AREA_GAMEDATA)) {
         local data = GameMonkeyScript.loadTableFromJsonFile(path, FILEHELPER_AREA_GAMEDATA);
+        if (?data.generated_by) {
+            generatedBy = data.generated_by;
+        }
         local n = tableCount(data.mods);
+        for (i = 0; i < n; i += 1) {
+            local m = data.mods[i];
+            if (?m.id) {
+                namesById[m.id] = m.name;
+            }
+            if (?m.entities) {
+                entityTotal += tableCount(m.entities);
+            }
+        }
+        for (i = 0; i < n; i += 1) {
+            local m = data.mods[i];
+            if (?m.dependencies) {
+                local dn = tableCount(m.dependencies);
+                for (d = 0; d < dn; d += 1) {
+                    local dep = m.dependencies[d];
+                    if (?neededBy[dep]) {
+                        neededBy[dep] = neededBy[dep] + ", " + m.name;
+                    } else {
+                        neededBy[dep] = m.name;
+                    }
+                }
+            }
+        }
         for (i = 0; i < n; i += 1) {
             local m = data.mods[i];
             local cat = "other";
@@ -60,6 +121,10 @@ global MakeModsPopupTable = function() {
             text = "Mods installed: " + total
         };
         count += 1;
+        if (entityTotal > 0) {
+            chunks[count] = { text = "Custom entities: " + entityTotal };
+            count += 1;
+        }
         chunks[count] = {};
         count += 1;
         chunks[count] = {};
@@ -92,11 +157,39 @@ global MakeModsPopupTable = function() {
                     text = m.name
                 };
                 count += 1;
-                chunks[count] = { text = "v" + m.version + " by " + m.author };
+                local byline = "v" + m.version + " by " + m.author;
+                if (?m.id) {
+                    byline = byline + " - " + m.id;
+                }
+                chunks[count] = { text = byline };
                 count += 1;
                 if (?m.description) {
                     chunks[count] = { text = m.description };
                     count += 1;
+                }
+                if (?m.dependencies) {
+                    if (tableCount(m.dependencies) > 0) {
+                        chunks[count] = { text = "Needs: " + joinList(m.dependencies, namesById) };
+                        count += 1;
+                    }
+                }
+                if (?m.id) {
+                    if (?neededBy[m.id]) {
+                        chunks[count] = { text = "Needed by: " + neededBy[m.id] };
+                        count += 1;
+                    }
+                }
+                if (?m.entities) {
+                    if (tableCount(m.entities) > 0) {
+                        chunks[count] = { text = "Adds entities: " + joinList(m.entities, {}) };
+                        count += 1;
+                    }
+                }
+                if (?m.platforms) {
+                    if (tableCount(m.platforms) > 0) {
+                        chunks[count] = { text = "Works on: " + joinList(m.platforms, platNames) };
+                        count += 1;
+                    }
                 }
                 chunks[count] = {};
                 count += 1;
@@ -112,7 +205,7 @@ global MakeModsPopupTable = function() {
     chunks[count] = {
         fontFn = CREDITS_CHUNKS_WORDS_FONTFN,
         yinc = CREDITS_CHUNKS_WORDS_YINC,
-        text = "Mods are managed by SoundShaper"
+        text = "Mods are managed by " + generatedBy
     };
     count += 1;
 

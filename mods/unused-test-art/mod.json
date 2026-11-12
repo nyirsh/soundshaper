@@ -5,6 +5,6 @@
   "author": "nyirsh",
   "description": "Adds four of the developers' animation viewers to the editor (in the Objects page). They show art the game never uses: select one, then R1 and L1 step through it. Two of them listed art that never shipped; those entries are taken out, so stepping through them is safe. Install Unlock all creation tools too, or the new objects may show as locked. Changes Platformer/EntityMenuContents_AddedAll.gm and two scripts in SchemeMockUp.",
   "category": "unused_content",
-  "platforms": ["psvita"],
+  "platforms": ["ps3", "psvita", "ps4", "rpcs3", "openegg"],
   "entities": []
 }
