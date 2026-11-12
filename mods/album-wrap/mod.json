@@ -6,5 +6,6 @@
   "description": "In the campaign, going past the last album wraps to the first, and back from the first goes to the last. Also tidies some whitespace in the album screen script. Changes Platformer/MainMenu5/CampaignScreenAlbumSelect.gm.",
   "category": "qol",
   "platforms": ["ps3", "psvita", "ps4", "rpcs3", "openegg"],
-  "entities": []
+  "entities": [],
+  "repositoryUrl": "https://gitlab.com/soundshaper/soundshaper"
 }

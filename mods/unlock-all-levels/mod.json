@@ -6,5 +6,6 @@
   "description": "Removes the DLC markers from the campaign album list, so the DLC albums are no longer treated as locked content. Their levels still have to be on the console to be played. The hidden albums are mods of their own: Hidden test album (MRW Test) and Car DLC album. Changes Platformer/recordList.gm.",
   "category": "cheat",
   "platforms": ["ps3", "psvita", "ps4", "rpcs3", "openegg"],
-  "entities": []
+  "entities": [],
+  "repositoryUrl": "https://gitlab.com/soundshaper/soundshaper"
 }

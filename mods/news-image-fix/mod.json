@@ -6,5 +6,6 @@
   "description": "Draws the news image with this.customTexture, and takes it from vitaImage.",
   "category": "online",
   "platforms": ["psvita"],
-  "entities": []
+  "entities": [],
+  "repositoryUrl": "https://gitlab.com/soundshaper/soundshaper"
 }

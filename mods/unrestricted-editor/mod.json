@@ -6,5 +6,6 @@
   "description": "Lifts the level editor limits on tempo (normally 75 to 160 BPM, now 1 and up) and on transpose (normally -6 to +6 semitones). Changes Platformer/EditorStartMenu.gm.",
   "category": "qol",
   "platforms": ["ps3", "psvita", "ps4", "rpcs3", "openegg"],
-  "entities": []
+  "entities": [],
+  "repositoryUrl": "https://gitlab.com/soundshaper/soundshaper"
 }

@@ -6,5 +6,6 @@
   "description": "Brings back \"MRW Test\", an album the developers left out of the campaign: three test tracks whose levels shipped with the game. Its levels are unfinished tests, so expect them to look and play like it. Works alone or with Unlock all levels. Changes Platformer/recordList.gm.",
   "category": "unused_content",
   "platforms": ["ps3", "psvita", "ps4", "rpcs3", "openegg"],
-  "entities": []
+  "entities": [],
+  "repositoryUrl": "https://gitlab.com/soundshaper/soundshaper"
 }

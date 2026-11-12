@@ -6,5 +6,6 @@
   "description": "Gives other mods an API to show short pop-up messages in the corner of the screen.",
   "category": "library",
   "platforms": ["ps3", "psvita", "ps4", "rpcs3", "openegg"],
-  "entities": []
+  "entities": [],
+  "repositoryUrl": "https://gitlab.com/soundshaper/soundshaper"
 }

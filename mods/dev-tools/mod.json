@@ -7,5 +7,6 @@
   "category": "debug",
   "platforms": ["ps3", "psvita", "ps4", "rpcs3", "openegg"],
   "entities": [],
-  "dependencies": ["debug-menu-plus"]
+  "dependencies": ["debug-menu-plus"],
+  "repositoryUrl": "https://gitlab.com/soundshaper/soundshaper"
 }
