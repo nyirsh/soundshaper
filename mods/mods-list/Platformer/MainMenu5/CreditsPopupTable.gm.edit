@@ -59,15 +59,15 @@ global MakeModsPopupTable = function() {
     // what made mods.json, as it says; one from an older SoundShaper does not
     local generatedBy = "SoundShaper";
 
-    local path = "mods.json";
-    if (FILE_IsExists(path, FILEHELPER_AREA_GAMEDATA)) {
-        local data = GameMonkeyScript.loadTableFromJsonFile(path, FILEHELPER_AREA_GAMEDATA);
-        if (?data.generated_by) {
-            generatedBy = data.generated_by;
-        }
-        local n = tableCount(data.mods);
+    // the installed mods, as the mod-core mod reads them from mods.json
+    if (?MODCORE_GetGeneratedBy()) {
+        generatedBy = MODCORE_GetGeneratedBy();
+    }
+    local installed = MODCORE_GetAll();
+    local n = MODCORE_GetCount();
+    if (n > 0) {
         for (i = 0; i < n; i += 1) {
-            local m = data.mods[i];
+            local m = installed[i];
             if (?m.id) {
                 namesById[m.id] = m.name;
             }
@@ -76,7 +76,7 @@ global MakeModsPopupTable = function() {
             }
         }
         for (i = 0; i < n; i += 1) {
-            local m = data.mods[i];
+            local m = installed[i];
             if (?m.dependencies) {
                 local dn = tableCount(m.dependencies);
                 for (d = 0; d < dn; d += 1) {
@@ -90,7 +90,7 @@ global MakeModsPopupTable = function() {
             }
         }
         for (i = 0; i < n; i += 1) {
-            local m = data.mods[i];
+            local m = installed[i];
             local cat = "other";
             if (?m.category) {
                 cat = m.category;
@@ -166,6 +166,14 @@ global MakeModsPopupTable = function() {
                 if (?m.description) {
                     chunks[count] = { text = m.description };
                     count += 1;
+                }
+                // what the mod says about how it is doing, if it says anything (mod-core)
+                if (?m.id) {
+                    local status = MODCORE_GetStatus(m.id);
+                    if (?status) {
+                        chunks[count] = { text = "Status: " + status };
+                        count += 1;
+                    }
                 }
                 if (?m.dependencies) {
                     if (tableCount(m.dependencies) > 0) {

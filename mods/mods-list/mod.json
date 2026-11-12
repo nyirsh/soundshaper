@@ -3,8 +3,9 @@
   "id": "mods-list",
   "version": 3,
   "author": "turecross321",
-  "description": "Lists all installed mods in the settings menu: for each, its version, author, id and description, the mods it needs and that need it, the custom entities it adds and the platforms it works on.",
+  "description": "Lists all installed mods in the settings menu.",
   "category": "qol",
   "platforms": ["ps3", "psvita", "ps4", "rpcs3", "openegg"],
-  "entities": []
+  "entities": [],
+  "dependencies": ["mod-core"]
 }
