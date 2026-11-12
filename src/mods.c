@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 #include "edits.h"
 #include "json.h"
@@ -667,7 +668,8 @@ static int apply_mod(const char *folder, overlay *o, const psarc *base, const ps
         for (int i = 0; i < l.count; i++) {
             const char *relative = l.paths[i];
             int is_edit = ends_with(relative, ".edit");
-            if (is_edit != pass || strcmp(relative, MODS_INFO_NAME) == 0) continue;
+            /* mod.json, and a README at the top, are about the mod: not game files */
+            if (is_edit != pass || strcmp(relative, MODS_INFO_NAME) == 0 || strcasecmp(relative, MODS_README_NAME) == 0) continue;
 
             char target[1024], key[1024], full[1024];
             snprintf(target, sizeof(target), "%.*s", (int)(strlen(relative) - (is_edit ? 5 : 0)), relative);
@@ -697,7 +699,7 @@ static int apply_mod(const char *folder, overlay *o, const psarc *base, const ps
         }
     }
     if (*files == 0) {
-        snprintf(err, err_len, "it has no game files, only %s", l.count ? MODS_INFO_NAME : "an empty folder");
+        snprintf(err, err_len, "it has no game files, only %s", l.count ? MODS_INFO_NAME " (and maybe " MODS_README_NAME ")" : "an empty folder");
         goto done;
     }
     result = 0;

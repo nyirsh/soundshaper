@@ -96,6 +96,8 @@ int mods_write_installed(const char *path, const mod_info *mods, int count);
 
 /* What a mod has at its top to say what it is, and the file the build adds to the archive for the game to read */
 #define MODS_INFO_NAME "mod.json"
+/* A mod's notes for people, at its top, in any case: not put in the archive */
+#define MODS_README_NAME "README.md"
 #define MODS_LIST_NAME "mods.json"
 
 /* What a build made: mods applied, and those that were not, as they could not be */
