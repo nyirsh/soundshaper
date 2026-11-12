@@ -1,7 +1,10 @@
 {
   "name": "Debug menu plus",
+  "id": "debug-menu-plus",
   "version": 1,
   "author": "nyirsh",
   "description": "Turns on the developer debug menu (Select + Triangle, in game, in the pause menu and on the main menu), and adds \"enable debug overlay\", \"disable debug overlay\" and \"enable bsides\" to it. It switches on the game's DEBUG_KEYS_ON flag, which the retail game leaves off; that also turns on the no-clip cheat (R1 + Triangle + Circle). Changes Main.gm and Platformer/DebugMenuNew.gm.",
-  "category": "debug"
+  "category": "debug",
+  "platforms": ["psvita"],
+  "entities": []
 }

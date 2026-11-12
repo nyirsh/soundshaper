@@ -6,38 +6,81 @@
 /*
  * Mods are folders in the mods folder (ux0:data/soundshaper/ on the Vita), applied in the order of their names. Inside one, every file
  * is at the path it has in the game's archives: a plain file replaces the one there, or is added; a file ending in .edit changes part
- * of the one there (see edits.h). mod.json at its top is not a game file: it says what the mod is (name, version, author, description),
- * and every mod has to have one, or it is listed but cannot be installed.
+ * of the one there (see edits.h). mod.json at its top is not a game file: it says what the mod is (name, id, version, author,
+ * description, category, platforms, entities, and the mods it needs), and every mod has to have one, or it is listed but cannot be
+ * installed.
  *
  * A mod is applied whole or not at all: when one of its edits cannot be made, nothing of it is, and it is said why.
  */
+/* The platforms a mod can say it is made for, as bits; mod.json names them by these keys */
+enum
+{
+    MOD_PLATFORM_PS3 = 1,     /* "ps3" */
+    MOD_PLATFORM_PSVITA = 2,  /* "psvita" */
+    MOD_PLATFORM_PS4 = 4,     /* "ps4" */
+    MOD_PLATFORM_RPCS3 = 8,   /* "rpcs3" */
+    MOD_PLATFORM_OPENEGG = 16 /* "openegg" */
+};
+
+/* The platform this app installs mods for: a mod not made for it cannot be installed */
+#define MODS_THIS_PLATFORM MOD_PLATFORM_PSVITA
+
+#define MOD_ID_LEN 64           /* the longest id, of a mod or an entity, with its NUL */
+#define MOD_MAX_ENTITIES 32
+#define MOD_MAX_DEPENDENCIES 16
+
 typedef struct
 {
     char folder[256];
+    char id[MOD_ID_LEN];    /* from mod.json: not empty, and no other mod's */
     char title[128];        /* the mod's name, from its mod.json; its folder when it has no good one */
     char version[32];       /* as mod.json writes the number */
     char author[128];
     char description[1024];
     char category[64];      /* any text from mod.json, not empty */
+    unsigned platforms;     /* MOD_PLATFORM_* bits, at least one */
+    char entities[MOD_MAX_ENTITIES][MOD_ID_LEN]; /* the ids of the custom entities it adds; maybe none */
+    int entity_count;
+    char dependencies[MOD_MAX_DEPENDENCIES][MOD_ID_LEN]; /* the ids of the mods it needs; maybe none */
+    int dependency_count;
     int valid;              /* mod.json is there and complete; else the mod cannot be installed */
     char error[128];        /* what is wrong with it, when it is not valid */
     int enabled;   /* chosen to be applied */
     int installed; /* in the installed list read last */
-    int applied;   /* applied by the last build */
+    int applied;   /* applied by the last build: its place in the order they were applied, from 1; 0 when it was not */
 } mod_info;
 
-/* The mods in root, in the order they are applied; none enabled */
+/*
+ * The mods in root, in the order of their folders; none enabled. Mods that share an id are not valid, and nor are mods that need a
+ * mod that is not there or not valid, or that need themselves through the mods they need.
+ */
 int mods_list(const char *root, mod_info **mods, int *count);
+
+/* The valid mod with that id, or -1 */
+int mods_find(const mod_info *mods, int count, const char *id);
+
+/*
+ * Chooses a mod, or not: choosing one chooses the mods it needs too (even when it was chosen already), and not choosing one also
+ * un-chooses the mods that need it. A mod that is not valid is not chosen.
+ */
+void mods_set_enabled(mod_info *mods, int count, int index, int enabled);
+
+/* An enabled mod that needs that one, or -1 */
+int mods_needed_by(const mod_info *mods, int count, int index);
+
+/* The platforms in those bits, by name, with ", " between them */
+void mods_platform_names(unsigned platforms, char *out, size_t len);
 
 /*
  * An installed list (a mods.json, as mods_write_installed writes it): marks the mods it names installed, and enabled, and the others
- * neither. Mods are matched by name. Returns how many of its mods are not among mods any more, and their names, a line each, in missing.
+ * neither. Mods are matched by id (by name, for a list written before mods had ids). Returns how many of its mods are not among mods any more, and their names, a line each, in missing.
  */
 int mods_read_installed(const char *path, mod_info *mods, int count, char *missing, size_t missing_len);
 
 /*
- * The mods the last build applied, as the JSON the game's mod list reads:
- *   { "mods": [ { "name": ..., "version": ..., "author": ..., "description": ..., "category": ... }, ... ] }
+ * The mods the last build applied, in the order it applied them, as the JSON the game's mod list reads:
+ *   { "mods": [ { "name": ..., "id": ..., "version": ..., "author": ..., "description": ..., "category": ...,
+ *                 "platforms": [...], "entities": [...], "dependencies": [...] }, ... ] }
  */
 int mods_make_json(const mod_info *mods, int count, buf *out);
 
@@ -55,8 +98,9 @@ typedef struct
 } mods_result;
 
 /*
- * The enabled mods applied to the game's archives, written to out_path, and each mod's applied set. With only_changes, an archive of
- * just the files the mods change, for the game to read after its own (named as the game's archives name them); without, the patch
+ * The enabled mods applied to the game's archives, written to out_path, and each mod's applied set. They are applied in the order of
+ * their folders, except that a mod comes after the mods it needs, and is not applied when one of those is not. With only_changes, an
+ * archive of just the files the mods change, for the game to read after its own (named as the game's archives name them); without, the patch
  * archive whole, with them in it. Files only the base archive has are taken from it (base may be null). The archive also holds
  * mods.json, listing the mods applied. When nothing is to change, nothing is written and result->files is 0: the game is to have its
  * own archives.

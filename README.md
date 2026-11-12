@@ -35,12 +35,12 @@ A mod that can't be applied (see below) is not installed: it stays chosen, so ST
 
 ## Mods
 
-Each mod is a folder in `ux0:data/soundshaper/`. Mods are applied in the order of their folder names, so if the order matters, use prefixes like `10-…`, `20-…` set it. Inside a mod, every file is at the path it has in the game:
+Each mod is a folder in `ux0:data/soundshaper/`. Mods are applied in the order of their folder names (except that a mod comes after the mods it lists in `dependencies`), so if the order matters, use prefixes like `10-…`, `20-…` to set it. Inside a mod, every file is at the path it has in the game:
 
 ```
 ux0:data/soundshaper/
   news-image-fix/
-    mod.json                                                 the mod's name, version, author and description (required)
+    mod.json                                                 what the mod is (required)
     Platformer/MainMenu5/CommunityScreenSidePanel.gm.edit    changes part of that script
   my-banner/
     Platformer/images/bannerHome.png                         replaces that file, or adds it if the game has none
@@ -53,17 +53,40 @@ ux0:data/soundshaper/
 ### `mod.json`
 
 ```json
-{ "name": "Mod list", "version": 0, "author": "ture", "description": "Shows the installed mods in the game.", "category": "qol" }
+{
+  "name": "Developer tools",
+  "id": "dev-tools",
+  "version": 1,
+  "author": "nyirsh",
+  "description": "Adds the developers' log console and colour editor to the debug menu.",
+  "category": "debug",
+  "platforms": ["psvita"],
+  "entities": [],
+  "dependencies": ["debug-menu-plus"]
+}
 ```
 
-Required: `name` (text, not empty), `version` (a number), `author` and `description` (text), and `category` (text, not empty). The category can be one of the following: `qol`, `cheat`, `custom_content`, `unused_content`, `debug` or `graphics`  or `other`; it is shown in the app and written to `mods.json`. A mod without a `mod.json`, or with one that is not valid JSON or leaves one of them out, is still listed, but in red with what is wrong, and cannot be chosen. Mods are told apart by their `name`, so keep it unique.
+| Field          | Required | What it is                                                                                                                                                                                  |
+| -------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`         | yes      | Text, not empty. Shown in the app and in the game.                                                                                                                                          |
+| `id`           | yes      | Text, not empty, at most 63 bytes. It has to be unique: if two mods have the same id, neither of them can be chosen. Other mods refer to it in `dependencies`, and the installed list uses it. Keep it the same between versions. |
+| `version`      | yes      | A number.                                                                                                                                                                                   |
+| `author`       | yes      | Text.                                                                                                                                                                                       |
+| `description`  | yes      | Text.                                                                                                                                                                                       |
+| `category`     | yes      | Text, not empty: `qol`, `cheat`, `custom_content`, `unused_content`, `debug`, `graphics` or `other`. Shown in the app and in the game.                                                     |
+| `platforms`    | yes      | A list of at least one platform the mod works on: `ps3`, `psvita`, `ps4`, `rpcs3` or `openegg`. This app installs on PS Vita, so a mod without `psvita` is listed in red and can't be chosen. |
+| `entities`     | yes      | A list of the ids of the custom entities the mod adds (at most 32, each at most 63 bytes). Use `[]` if it adds none.                                                                        |
+| `dependencies` | no       | A list of the `id`s of mods this one needs (at most 16). Choosing the mod also chooses them, and un-choosing one of them also un-chooses this mod; the app says when it does, and marks a chosen mod another one needs with "needed by …". They are applied before it. A mod whose dependencies are missing or can't be installed, or that needs itself through them, is listed in red and can't be chosen; if one of them fails while installing, this mod is skipped too. |
+
+A mod without a `mod.json`, or with one that is not valid JSON, leaves out a required field, or has a field that is wrong, is still listed, but in red with what is wrong, and can't be chosen.
 
 When mods are installed, the archive gets a `mods.json` with the ones that were applied, in the order they were applied, for the game to read:
 
 ```json
 {
   "mods": [
-    { "name": "Mod list", "version": 0, "author": "ture", "description": "...", "category": "qol" }
+    { "name": "Debug menu plus", "id": "debug-menu-plus", "version": 1, "author": "nyirsh", "description": "...", "category": "debug", "platforms": ["psvita"], "entities": [], "dependencies": [] },
+    { "name": "Developer tools", "id": "dev-tools", "version": 1, "author": "nyirsh", "description": "...", "category": "debug", "platforms": ["psvita"], "entities": [], "dependencies": ["debug-menu-plus"] }
   ]
 }
 ```

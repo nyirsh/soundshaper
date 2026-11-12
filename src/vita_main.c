@@ -225,6 +225,38 @@ static int wrap_text(const char *s, int size, int max_w, char lines[][DESC_LINE_
     return n < max_lines ? n : max_lines;
 }
 
+/* Chooses a mod, or not, with the mods it needs or that need it; and says which others that changed */
+static void toggle(int index)
+{
+    char *before = malloc(mod_count);
+    if (!before)
+        return;
+    for (int i = 0; i < mod_count; i++)
+        before[i] = (char)!!mods[i].enabled;
+    int on = !mods[index].enabled;
+    mods_set_enabled(mods, mod_count, index, on);
+
+    char message[160], names[140] = "";
+    int others = 0;
+    for (int i = 0; i < mod_count; i++)
+    {
+        if (i == index || before[i] == !!mods[i].enabled)
+            continue;
+        size_t used = strlen(names);
+        if (used + strlen(mods[i].title) + 3 < sizeof(names))
+            snprintf(names + used, sizeof(names) - used, "%s%s", others ? ", " : "", mods[i].title);
+        else if (used + 4 < sizeof(names) && !strstr(names, "..."))
+            snprintf(names + used, sizeof(names) - used, "...");
+        others++;
+    }
+    free(before);
+    if (!others)
+        return;
+    /* Choosing a mod chooses what it needs; un-choosing one un-chooses what needs it */
+    snprintf(message, sizeof(message), on ? "Also chose what %s needs: %s." : "Also un-chose what needed %s: %s.", mods[index].title, names);
+    say_in(CHANGED, message);
+}
+
 /* The mods, chosen as the current game has them installed; or, with keep_choice, as they were chosen */
 static void load_mods(int keep_choice)
 {
@@ -269,6 +301,10 @@ static void load_mods(int keep_choice)
             free(chosen[k]);
     }
     free(chosen);
+    /* What the chosen mods need, chosen too: a list installed before a mod needed another may not have it */
+    for (int i = 0; i < mod_count; i++)
+        if (mods[i].enabled && mods[i].valid)
+            mods_set_enabled(mods, mod_count, i, 1);
     if (selected >= mod_count)
         selected = mod_count ? mod_count - 1 : 0;
 }
@@ -538,7 +574,7 @@ static void draw(void)
         if (mod_count == 0)
         {
             text_draw(30, y, MUTED, 20, "No mods: put each in a folder of its own in " MODS_ROOT "/");
-            text_draw(30, y + ROW_HEIGHT, MUTED, 17, "Every mod needs a mod.json: name, version, author, description and category.");
+            text_draw(30, y + ROW_HEIGHT, MUTED, 17, "Every mod needs a mod.json: name, id, version, author, description, category, platforms, entities.");
         }
         for (int i = scroll; i < mod_count && i < scroll + rows; i++, y += ROW_HEIGHT)
         {
@@ -550,9 +586,19 @@ static void draw(void)
             /* A mod without a good mod.json cannot be chosen: what is wrong with it is at the right, in red */
             if (!m->valid)
                 text_draw(930 - text_width(16, m->error), y, BAD, 16, m->error);
-            /* Its folder, at the right, when its name is not that already: taupe, or a dimmed beige on the bar */
-            else if (strcmp(m->title, m->folder) != 0)
-                text_draw(930 - text_width(16, m->folder), y, i == selected ? SELECTED_FOLDER : MUTED, 16, m->folder);
+            /* At the right, a chosen mod another chosen mod needs says so; any other, its folder when its name is not that already:
+               taupe, or a dimmed beige on the bar */
+            else
+            {
+                char right[160];
+                int by = m->enabled ? mods_needed_by(mods, mod_count, i) : -1;
+                if (by >= 0)
+                    snprintf(right, sizeof(right), "needed by %s", mods[by].title);
+                else
+                    snprintf(right, sizeof(right), "%s", strcmp(m->title, m->folder) != 0 ? m->folder : "");
+                if (right[0])
+                    text_draw(930 - text_width(16, right), y, i == selected ? SELECTED_FOLDER : MUTED, 16, right);
+            }
         }
         /* The selected mod's author, version and description, above the notes */
         if (mod_count && selected < mod_count)
@@ -564,19 +610,32 @@ static void draw(void)
             if (m->valid)
             {
                 char lines[DESC_LINES][DESC_LINE_LEN];
-                int n = wrap_text(m->description, DESC_SIZE, DESC_WIDTH, lines, DESC_LINES);
+                /* The mods it needs, by name, on a line of their own above the description */
+                int first = 0;
+                if (m->dependency_count)
+                {
+                    char needs[DESC_LINE_LEN * 2] = "Needs: ";
+                    for (int d = 0; d < m->dependency_count; d++)
+                    {
+                        int k = mods_find(mods, mod_count, m->dependencies[d]);
+                        size_t used = strlen(needs);
+                        snprintf(needs + used, sizeof(needs) - used, "%s%s", d ? ", " : "", k >= 0 ? mods[k].title : m->dependencies[d]);
+                    }
+                    first = wrap_text(needs, DESC_SIZE, DESC_WIDTH, lines, 1);
+                }
+                int n = first + wrap_text(m->description, DESC_SIZE, DESC_WIDTH, lines + first, DESC_LINES - first);
                 text_drawf(30, top + 24, GOOD, DESC_SIZE, "By %s   |   Version %s   |   %s", m->author, m->version, m->category);
                 for (int l = 0; l < n; l++)
-                    text_draw(30, top + 24 + (l + 1) * DESC_LINE_HEIGHT, TEXT, DESC_SIZE, lines[l]);
-                if (n == 0)
-                    text_draw(30, top + 24 + DESC_LINE_HEIGHT, MUTED, DESC_SIZE, "No description.");
+                    text_draw(30, top + 24 + (l + 1) * DESC_LINE_HEIGHT, l < first ? MUTED : TEXT, DESC_SIZE, lines[l]);
+                if (n == first)
+                    text_draw(30, top + 24 + (first + 1) * DESC_LINE_HEIGHT, MUTED, DESC_SIZE, "No description.");
             }
             else
             {
                 text_draw(30, top + 24, BAD, DESC_SIZE, "This mod cannot be installed:");
                 text_draw(30, top + 24 + DESC_LINE_HEIGHT, TEXT, DESC_SIZE, m->error);
                 text_draw(30, top + 24 + 2 * DESC_LINE_HEIGHT, MUTED, DESC_SIZE,
-                          "It needs a mod.json with a name, version number, author, description and category.");
+                          "It needs a mod.json with a name, id, version, author, description, category, platforms and entities.");
             }
         }
         /* The notes, the newest last, ending just above the bar */
@@ -1091,7 +1150,7 @@ int main(void)
             if (scroll > 0 && mod_count - scroll < rows)
                 scroll = mod_count > rows ? mod_count - rows : 0;
             if ((pressed & SCE_CTRL_CROSS) && mod_count && mods[selected].valid)
-                mods[selected].enabled = !mods[selected].enabled;
+                toggle(selected);
             if (pressed & SCE_CTRL_SELECT)
                 load_mods(1);
             if ((pressed & SCE_CTRL_SQUARE) && title_count > 1)

@@ -37,11 +37,18 @@ int main(int argc, char **argv)
         int gone = mods_read_installed(argv[5], mods, count, missing, sizeof(missing));
         if (gone) printf("installed, but no longer there: %s\n", missing);
     } else {
-        for (int i = 0; i < count; i++) mods[i].enabled = mods[i].valid;
+        for (int i = 0; i < count; i++) mods_set_enabled(mods, count, i, 1);
     }
     for (int i = 0; i < count; i++) {
         printf("mod %s (%s)%s%s\n", mods[i].folder, mods[i].title, mods[i].enabled ? " - chosen" : "", mods[i].installed ? ", installed" : "");
-        if (mods[i].valid) printf("    [%s] by %s, version %s: %s\n", mods[i].category, mods[i].author, mods[i].version, mods[i].description);
+        if (mods[i].valid) {
+            char platforms[64];
+            mods_platform_names(mods[i].platforms, platforms, sizeof(platforms));
+            printf("    %s [%s] by %s, version %s, for %s: %s\n", mods[i].id, mods[i].category, mods[i].author, mods[i].version, platforms,
+                   mods[i].description);
+            for (int d = 0; d < mods[i].dependency_count; d++) printf("    needs %s\n", mods[i].dependencies[d]);
+            for (int e = 0; e < mods[i].entity_count; e++) printf("    adds entity %s\n", mods[i].entities[e]);
+        }
         else printf("    cannot be installed: %s\n", mods[i].error);
     }
 

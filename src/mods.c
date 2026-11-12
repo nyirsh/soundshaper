@@ -25,8 +25,37 @@ static int compare_mods(const void *a, const void *b)
     return strcmp(((const mod_info *)a)->folder, ((const mod_info *)b)->folder);
 }
 
-/* What mod.json said, and which of the four it said */
-enum { HAS_NAME = 1, HAS_VERSION = 2, HAS_AUTHOR = 4, HAS_DESCRIPTION = 8, HAS_CATEGORY = 16 };
+/* What mod.json said: which of the fields it has to have it has */
+enum
+{
+    HAS_NAME = 1, HAS_VERSION = 2, HAS_AUTHOR = 4, HAS_DESCRIPTION = 8, HAS_CATEGORY = 16, HAS_ID = 32, HAS_PLATFORMS = 64,
+    HAS_ENTITIES = 128
+};
+
+static const struct
+{
+    const char *key, *name;
+    unsigned bit;
+} PLATFORMS[] = {
+    {"ps3", "PS3", MOD_PLATFORM_PS3},
+    {"psvita", "PS Vita", MOD_PLATFORM_PSVITA},
+    {"ps4", "PS4", MOD_PLATFORM_PS4},
+    {"rpcs3", "RPCS3", MOD_PLATFORM_RPCS3},
+    {"openegg", "OpenEgg", MOD_PLATFORM_OPENEGG},
+};
+#define PLATFORM_COUNT (int)(sizeof(PLATFORMS) / sizeof(PLATFORMS[0]))
+
+void mods_platform_names(unsigned platforms, char *out, size_t len)
+{
+    size_t used = 0;
+    if (len) out[0] = 0;
+    for (int i = 0; i < PLATFORM_COUNT && used < len; i++) {
+        if (!(platforms & PLATFORMS[i].bit)) continue;
+        int n = snprintf(out + used, len - used, "%s%s", used ? ", " : "", PLATFORMS[i].name);
+        if (n < 0) break;
+        used += (size_t)n;
+    }
+}
 
 /* A string field's value, when the value is a string; any other kind of value is skipped, and not counted as there */
 static int string_field(json_cursor *c, char *out, size_t cap)
@@ -35,7 +64,41 @@ static int string_field(json_cursor *c, char *out, size_t cap)
     return json_string(c, out, cap) < 0 ? -1 : 1;
 }
 
-/* A mod's object at the cursor, read into m (its name into title). Which fields it has, or -1 when it is not well-formed JSON */
+/*
+ * A list of strings, each into out (size bytes apart), at most max of them: 1 when the value is a list, 0 when it is not (skipped), -1
+ * when it is not well-formed JSON. When an entry is not text, is empty or is too long, or there are too many, why says so.
+ */
+static int string_list(json_cursor *c, char *out, size_t size, int max, int *n, const char **why)
+{
+    *n = 0;
+    *why = 0;
+    if (json_peek(c) != '[') return json_skip_value(c) < 0 ? -1 : 0;
+    c->p++;
+    if (json_peek(c) == ']') { c->p++; return 1; }
+    for (;;) {
+        if (json_peek(c) != '"') {
+            if (json_skip_value(c) < 0) return -1;
+            if (!*why) *why = "has an entry that is not text";
+        } else {
+            char s[256];
+            if (json_string(c, s, sizeof(s)) < 0) return -1;
+            if (!s[0]) { if (!*why) *why = "has an empty entry"; }
+            else if (strlen(s) >= size) { if (!*why) *why = "has an entry that is too long"; }
+            else if (*n >= max) { if (!*why) *why = "has too many entries"; }
+            else snprintf(out + (size_t)(*n)++ * size, size, "%s", s);
+        }
+        char next = json_peek(c);
+        if (!next) return -1;
+        c->p++;
+        if (next == ']') return 1;
+        if (next != ',') return -1;
+    }
+}
+
+/*
+ * A mod's object at the cursor, read into m (its name into title). Which fields it has, or -1 when it is not well-formed JSON. A field
+ * that is there but wrong (a list with a bad entry, say) is said in m->error.
+ */
 static int parse_info(json_cursor *c, mod_info *m)
 {
     int seen = 0;
@@ -44,10 +107,16 @@ static int parse_info(json_cursor *c, mod_info *m)
     for (;;) {
         char key[32];
         int r;
+        const char *why = 0;
         if (json_string(c, key, sizeof(key)) < 0 || json_expect(c, ':') < 0) return -1;
         if (strcmp(key, "name") == 0) {
             if ((r = string_field(c, m->title, sizeof(m->title))) < 0) return -1;
             if (r && m->title[0]) seen |= HAS_NAME;
+        } else if (strcmp(key, "id") == 0) {
+            char id[256];
+            if ((r = string_field(c, id, sizeof(id))) < 0) return -1;
+            if (r && strlen(id) >= sizeof(m->id)) why = "is too long";
+            else if (r && id[0]) { memcpy(m->id, id, strlen(id) + 1); seen |= HAS_ID; }
         } else if (strcmp(key, "author") == 0) {
             if ((r = string_field(c, m->author, sizeof(m->author))) < 0) return -1;
             if (r) seen |= HAS_AUTHOR;
@@ -65,9 +134,33 @@ static int parse_info(json_cursor *c, mod_info *m)
             } else if (json_skip_value(c) < 0) {
                 return -1;
             }
+        } else if (strcmp(key, "platforms") == 0) {
+            /* Keys of PLATFORMS, at least one */
+            char names[8][16];
+            int n;
+            if ((r = string_list(c, &names[0][0], sizeof(names[0]), 8, &n, &why)) < 0) return -1;
+            m->platforms = 0;
+            for (int i = 0; r && !why && i < n; i++) {
+                int k = 0;
+                while (k < PLATFORM_COUNT && strcmp(names[i], PLATFORMS[k].key) != 0) k++;
+                if (k == PLATFORM_COUNT) why = "has a platform it does not know";
+                else m->platforms |= PLATFORMS[k].bit;
+            }
+            if (r && !why && !m->platforms) why = "is empty";
+            if (r && !why) seen |= HAS_PLATFORMS;
+        } else if (strcmp(key, "entities") == 0) {
+            if ((r = string_list(c, &m->entities[0][0], sizeof(m->entities[0]), MOD_MAX_ENTITIES, &m->entity_count, &why)) < 0) return -1;
+            if (r && !why) seen |= HAS_ENTITIES;
+        } else if (strcmp(key, "dependencies") == 0) {
+            /* Not needed; when it is there, it has to be a list */
+            if ((r = string_list(c, &m->dependencies[0][0], sizeof(m->dependencies[0]), MOD_MAX_DEPENDENCIES, &m->dependency_count,
+                                 &why)) < 0)
+                return -1;
+            if (!r) why = "is not a list";
         } else if (json_skip_value(c) < 0) {
             return -1;
         }
+        if (why && !m->error[0]) snprintf(m->error, sizeof(m->error), MODS_INFO_NAME ": \"%s\" %s", key, why);
         char next = json_peek(c);
         if (!next) return -1;
         c->p++;
@@ -76,7 +169,7 @@ static int parse_info(json_cursor *c, mod_info *m)
     }
 }
 
-/* Reads a mod's mod.json: m->valid and m->title, version, author and description, or m->error saying what is wrong */
+/* Reads a mod's mod.json: m->valid and what it says, or m->error saying what is wrong */
 static void read_info(const char *path, mod_info *m)
 {
     buf text = { 0 };
@@ -94,26 +187,149 @@ static void read_info(const char *path, mod_info *m)
     if (seen >= 0 && json_peek(&c) != 0) seen = -1; /* something after the object */
     buf_free(&text);
 
+    static const struct
+    {
+        int bit;
+        const char *what;
+    } NEEDED[] = {
+        {HAS_NAME, "\"name\""},
+        {HAS_ID, "\"id\""},
+        {HAS_VERSION, "\"version\" number"},
+        {HAS_AUTHOR, "\"author\""},
+        {HAS_DESCRIPTION, "\"description\""},
+        {HAS_CATEGORY, "\"category\""},
+        {HAS_PLATFORMS, "\"platforms\" list"},
+        {HAS_ENTITIES, "\"entities\" list"},
+    };
     if (seen < 0) {
         snprintf(m->error, sizeof(m->error), MODS_INFO_NAME " is not valid JSON");
-    } else if (!(seen & HAS_NAME)) {
-        snprintf(m->error, sizeof(m->error), MODS_INFO_NAME " has no \"name\"");
-    } else if (!(seen & HAS_VERSION)) {
-        snprintf(m->error, sizeof(m->error), MODS_INFO_NAME " has no \"version\" number");
-    } else if (!(seen & HAS_AUTHOR)) {
-        snprintf(m->error, sizeof(m->error), MODS_INFO_NAME " has no \"author\"");
-    } else if (!(seen & HAS_DESCRIPTION)) {
-        snprintf(m->error, sizeof(m->error), MODS_INFO_NAME " has no \"description\"");
-    } else if (!(seen & HAS_CATEGORY)) {
-        snprintf(m->error, sizeof(m->error), MODS_INFO_NAME " has no \"category\"");
-    } else {
-        snprintf(m->category, sizeof(m->category), "%s", info.category);
-        snprintf(m->title, sizeof(m->title), "%s", info.title);
-        snprintf(m->version, sizeof(m->version), "%s", info.version);
-        snprintf(m->author, sizeof(m->author), "%s", info.author);
-        snprintf(m->description, sizeof(m->description), "%s", info.description);
-        m->valid = 1;
-        m->error[0] = 0;
+        return;
+    }
+    /* Its name and id, even when it cannot be installed, so that mods that need it can say which they need */
+    if (seen & HAS_NAME) snprintf(m->title, sizeof(m->title), "%s", info.title);
+    if (seen & HAS_ID) snprintf(m->id, sizeof(m->id), "%s", info.id);
+    if (info.error[0]) {
+        snprintf(m->error, sizeof(m->error), "%s", info.error);
+        return;
+    }
+    for (size_t i = 0; i < sizeof(NEEDED) / sizeof(NEEDED[0]); i++) {
+        if (!(seen & NEEDED[i].bit)) {
+            snprintf(m->error, sizeof(m->error), MODS_INFO_NAME " has no %s", NEEDED[i].what);
+            return;
+        }
+    }
+    for (int i = 0; i < info.dependency_count; i++) {
+        if (strcmp(info.dependencies[i], info.id) == 0) {
+            snprintf(m->error, sizeof(m->error), MODS_INFO_NAME ": it lists itself in \"dependencies\"");
+            return;
+        }
+    }
+    if (!(info.platforms & MODS_THIS_PLATFORM)) {
+        char names[64];
+        mods_platform_names(info.platforms, names, sizeof(names));
+        snprintf(m->error, sizeof(m->error), "not made for PS Vita, only %s", names);
+        return;
+    }
+    /* All of it, but the folder, and the state, which are not mod.json's */
+    snprintf(info.folder, sizeof(info.folder), "%s", m->folder);
+    *m = info;
+    m->valid = 1;
+}
+
+int mods_find(const mod_info *mods, int count, const char *id)
+{
+    for (int i = 0; i < count; i++)
+        if (mods[i].valid && strcmp(mods[i].id, id) == 0) return i;
+    return -1;
+}
+
+/* Depth: how far down the mods needed it is, so that it ends even if mods did need each other (mods_list makes sure they do not) */
+static void set_enabled(mod_info *mods, int count, int index, int enabled, int depth)
+{
+    mod_info *m = &mods[index];
+    if ((enabled && !m->valid) || depth > count) return;
+    if (enabled) {
+        /* The mods it needs, even when it was chosen already: a list of what was installed may have left them out */
+        m->enabled = 1;
+        for (int d = 0; d < m->dependency_count; d++) {
+            int k = mods_find(mods, count, m->dependencies[d]);
+            if (k >= 0) set_enabled(mods, count, k, 1, depth + 1);
+        }
+        return;
+    }
+    if (!m->enabled) return;
+    m->enabled = 0;
+    for (int i = 0; i < count; i++) {
+        if (!mods[i].enabled) continue;
+        for (int d = 0; d < mods[i].dependency_count; d++)
+            if (strcmp(mods[i].dependencies[d], m->id) == 0) { set_enabled(mods, count, i, 0, depth + 1); break; }
+    }
+}
+
+void mods_set_enabled(mod_info *mods, int count, int index, int enabled)
+{
+    set_enabled(mods, count, index, enabled, 0);
+}
+
+int mods_needed_by(const mod_info *mods, int count, int index)
+{
+    for (int i = 0; i < count; i++) {
+        if (i == index || !mods[i].enabled) continue;
+        for (int d = 0; d < mods[i].dependency_count; d++)
+            if (strcmp(mods[i].dependencies[d], mods[index].id) == 0) return i;
+    }
+    return -1;
+}
+
+/* Whether the mods from needs, one way or another, include the one with that id; seen: the mods already looked at */
+static int needs(const mod_info *mods, int count, int from, const char *id, char *seen)
+{
+    for (int d = 0; d < mods[from].dependency_count; d++) {
+        if (strcmp(mods[from].dependencies[d], id) == 0) return 1;
+        int k = mods_find(mods, count, mods[from].dependencies[d]);
+        if (k < 0 || seen[k]) continue;
+        seen[k] = 1;
+        if (needs(mods, count, k, id, seen)) return 1;
+    }
+    return 0;
+}
+
+/*
+ * Mods that cannot be installed because of the mods they need: ones that need themselves, through other mods, and ones that need a
+ * mod that is not there or cannot be installed (and so on, up)
+ */
+static void check_dependencies(mod_info *mods, int count)
+{
+    char *seen = calloc(count > 0 ? (size_t)count : 1, 1), *circle = calloc(count > 0 ? (size_t)count : 1, 1);
+    for (int i = 0; seen && circle && i < count; i++) {
+        if (!mods[i].valid) continue;
+        memset(seen, 0, (size_t)count);
+        circle[i] = (char)needs(mods, count, i, mods[i].id, seen);
+    }
+    for (int i = 0; circle && i < count; i++) {
+        if (!circle[i]) continue;
+        mods[i].valid = 0;
+        snprintf(mods[i].error, sizeof(mods[i].error), "it needs itself, through the mods it needs");
+    }
+    free(seen);
+    free(circle);
+
+    for (int changed = 1; changed;) {
+        changed = 0;
+        for (int i = 0; i < count; i++) {
+            if (!mods[i].valid) continue;
+            for (int d = 0; d < mods[i].dependency_count; d++) {
+                const char *id = mods[i].dependencies[d];
+                if (mods_find(mods, count, id) >= 0) continue;
+                int j = 0;
+                while (j < count && strcmp(mods[j].id, id) != 0) j++;
+                if (j < count) snprintf(mods[i].error, sizeof(mods[i].error), "needs %s, which cannot be installed", mods[j].title);
+                else snprintf(mods[i].error, sizeof(mods[i].error), "needs \"%s\", which is not here", id);
+                mods[i].valid = 0;
+                changed = 1;
+                break;
+            }
+        }
     }
 }
 
@@ -142,6 +358,22 @@ int mods_list(const char *root, mod_info **mods, int *count)
     }
     free(entries);
     qsort(*mods, *count, sizeof(mod_info), compare_mods);
+
+    /* An id is a mod's own: mods that share one cannot be told apart, so neither can be installed */
+    int n = *count;
+    mod_info *list = *mods;
+    char *shared = calloc(n > 0 ? (size_t)n : 1, 1);
+    for (int i = 0; shared && i < n; i++)
+        for (int j = 0; j < n; j++)
+            if (i != j && list[i].valid && list[j].valid && strcmp(list[i].id, list[j].id) == 0) {
+                snprintf(list[i].error, sizeof(list[i].error), "its id \"%s\" is also %s's", list[i].id, list[j].folder);
+                shared[i] = 1;
+                break;
+            }
+    for (int i = 0; shared && i < n; i++)
+        if (shared[i]) list[i].valid = 0;
+    free(shared);
+    check_dependencies(list, n);
     return 0;
 }
 
@@ -166,12 +398,15 @@ int mods_read_installed(const char *path, mod_info *mods, int count, char *missi
                     memset(&info, 0, sizeof(info));
                     int seen = parse_info(&c, &info);
                     if (seen < 0) break;
-                    if (seen & HAS_NAME) {
+                    /* By id; a list from before mods had ids names them */
+                    if (seen & (HAS_ID | HAS_NAME)) {
                         int found = 0;
                         for (int i = 0; i < count; i++) {
-                            if (!mods[i].valid || strcmp(mods[i].title, info.title) != 0) continue;
+                            if (!mods[i].valid) continue;
+                            if ((seen & HAS_ID) ? strcmp(mods[i].id, info.id) != 0 : strcmp(mods[i].title, info.title) != 0) continue;
                             mods[i].installed = mods[i].enabled = found = 1;
                         }
+                        if (!(seen & HAS_NAME)) snprintf(info.title, sizeof(info.title), "%s", info.id);
                         if (!found) {
                             size_t used = strlen(missing);
                             if (used + strlen(info.title) + 2 < missing_len)
@@ -218,17 +453,41 @@ static int append_text(buf *b, const char *s)
     return buf_append(b, s, strlen(s));
 }
 
+/* A list of strings, as JSON writes it */
+static int append_json_list(buf *b, const char *items, size_t size, int n)
+{
+    if (buf_append(b, "[", 1) < 0) return -1;
+    for (int i = 0; i < n; i++)
+        if ((i && buf_append(b, ", ", 2) < 0) || append_json_string(b, items + (size_t)i * size) < 0) return -1;
+    return buf_append(b, "]", 1);
+}
+
 int mods_make_json(const mod_info *mods, int count, buf *out)
 {
     int first = 1;
     if (buf_set(out, "", 0) < 0 || append_text(out, "{\n  \"mods\": [") < 0) return -1;
-    for (int i = 0; i < count; i++) {
-        if (!mods[i].applied) continue;
-        if (append_text(out, first ? "\n    { \"name\": " : ",\n    { \"name\": ") < 0 || append_json_string(out, mods[i].title) < 0 ||
-            append_text(out, ", \"version\": ") < 0 || append_text(out, mods[i].version) < 0 ||
-            append_text(out, ", \"author\": ") < 0 || append_json_string(out, mods[i].author) < 0 ||
-            append_text(out, ", \"description\": ") < 0 || append_json_string(out, mods[i].description) < 0 ||
-            append_text(out, ", \"category\": ") < 0 || append_json_string(out, mods[i].category) < 0 ||
+    /* In the order they were applied */
+    for (int place = 1; place <= count; place++) {
+        int i = 0;
+        while (i < count && mods[i].applied != place) i++;
+        if (i == count) break;
+        const mod_info *m = &mods[i];
+        int n = 0;
+        if (append_text(out, first ? "\n    { \"name\": " : ",\n    { \"name\": ") < 0 || append_json_string(out, m->title) < 0 ||
+            append_text(out, ", \"id\": ") < 0 || append_json_string(out, m->id) < 0 ||
+            append_text(out, ", \"version\": ") < 0 || append_text(out, m->version) < 0 ||
+            append_text(out, ", \"author\": ") < 0 || append_json_string(out, m->author) < 0 ||
+            append_text(out, ", \"description\": ") < 0 || append_json_string(out, m->description) < 0 ||
+            append_text(out, ", \"category\": ") < 0 || append_json_string(out, m->category) < 0 ||
+            append_text(out, ", \"platforms\": [") < 0)
+            return -1;
+        for (int k = 0; k < PLATFORM_COUNT; k++) {
+            if (!(m->platforms & PLATFORMS[k].bit)) continue;
+            if ((n++ && append_text(out, ", ") < 0) || append_json_string(out, PLATFORMS[k].key) < 0) return -1;
+        }
+        if (append_text(out, "], \"entities\": ") < 0 || append_json_list(out, &m->entities[0][0], sizeof(m->entities[0]), m->entity_count) < 0 ||
+            append_text(out, ", \"dependencies\": ") < 0 ||
+            append_json_list(out, &m->dependencies[0][0], sizeof(m->dependencies[0]), m->dependency_count) < 0 ||
             append_text(out, " }") < 0)
             return -1;
         first = 0;
@@ -454,6 +713,7 @@ int mods_build(const char *root, mod_info *mods, int count, const psarc *base, c
     overlay o = { 0 }, saved = { 0 };
     psarc_change *changes = 0;
     buf marker = { 0 };
+    char *tried = 0;
     int status = -1;
     memset(result, 0, sizeof(*result));
     for (int m = 0; m < count; m++) mods[m].applied = 0;
@@ -464,31 +724,61 @@ int mods_build(const char *root, mod_info *mods, int count, const psarc *base, c
     }
     buf_set(&marker, "Made by SoundShaper, from these mods:\n", 38);
 
+    /* Tried: applied, or skipped. Each pass applies the mods whose needed mods are applied, in the order of their folders. */
+    tried = calloc(count > 0 ? (size_t)count : 1, 1);
+    if (!tried) { snprintf(err, err_len, "out of memory"); goto done; }
     for (int m = 0; m < count; m++) {
-        if (!mods[m].enabled) continue;
-        if (!mods[m].valid) {
-            result->failed++;
-            logf_(log, log_ctx, "Skipped %s: %s", mods[m].title, mods[m].error);
-            continue;
+        if (!mods[m].enabled || mods[m].valid) continue;
+        tried[m] = 1;
+        result->failed++;
+        logf_(log, log_ctx, "Skipped %s: %s", mods[m].title, mods[m].error);
+    }
+    for (int progress = 1; progress;) {
+        progress = 0;
+        for (int m = 0; m < count; m++) {
+            if (!mods[m].enabled || tried[m]) continue;
+            char why[512];
+            int waiting = 0;
+            why[0] = 0;
+            for (int d = 0; d < mods[m].dependency_count && !why[0]; d++) {
+                const char *id = mods[m].dependencies[d];
+                int k = mods_find(mods, count, id);
+                if (k < 0) snprintf(why, sizeof(why), "it needs \"%s\", which is not in the mods folder", id);
+                else if (!mods[k].enabled) snprintf(why, sizeof(why), "it needs %s, which is not chosen", mods[k].title);
+                else if (tried[k] && !mods[k].applied) snprintf(why, sizeof(why), "it needs %s, which could not be applied", mods[k].title);
+                else if (!tried[k]) waiting = 1;
+            }
+            if (!why[0] && waiting) continue;
+            tried[m] = 1;
+            progress = 1;
+            char folder[1024];
+            int files;
+            snprintf(folder, sizeof(folder), "%s/%s", root, mods[m].folder);
+            if (!why[0]) {
+                if (overlay_copy(&saved, &o) < 0) { snprintf(err, err_len, "out of memory"); goto done; }
+                if (apply_mod(folder, &o, base, patch, &files, why, sizeof(why)) < 0) {
+                    overlay_free(&o);
+                    o = saved;
+                    saved = (overlay){ 0 };
+                }
+                overlay_free(&saved);
+            }
+            if (why[0]) {
+                result->failed++;
+                logf_(log, log_ctx, "Skipped %s: %s", mods[m].title, why);
+                continue;
+            }
+            mods[m].applied = ++result->applied;
+            logf_(log, log_ctx, "Applied %s (%d file%s)", mods[m].title, files, files == 1 ? "" : "s");
+            buf_append(&marker, mods[m].folder, strlen(mods[m].folder));
+            buf_append(&marker, "\n", 1);
         }
-        char folder[1024], why[512];
-        snprintf(folder, sizeof(folder), "%s/%s", root, mods[m].folder);
-        if (overlay_copy(&saved, &o) < 0) { snprintf(err, err_len, "out of memory"); goto done; }
-        int files;
-        if (apply_mod(folder, &o, base, patch, &files, why, sizeof(why)) < 0) {
-            overlay_free(&o);
-            o = saved;
-            saved = (overlay){ 0 };
-            result->failed++;
-            logf_(log, log_ctx, "Skipped %s: %s", mods[m].title, why);
-            continue;
-        }
-        overlay_free(&saved);
-        mods[m].applied = 1;
-        result->applied++;
-        logf_(log, log_ctx, "Applied %s (%d file%s)", mods[m].title, files, files == 1 ? "" : "s");
-        buf_append(&marker, mods[m].folder, strlen(mods[m].folder));
-        buf_append(&marker, "\n", 1);
+    }
+    /* What is left needs itself, through the mods it needs */
+    for (int m = 0; m < count; m++) {
+        if (!mods[m].enabled || tried[m]) continue;
+        result->failed++;
+        logf_(log, log_ctx, "Skipped %s: the mods it needs need it in turn", mods[m].title);
     }
 
     if (o.count == 0) {
@@ -536,6 +826,7 @@ done:
     overlay_free(&o);
     overlay_free(&saved);
     free(changes);
+    free(tried);
     buf_free(&marker);
     return status;
 }

@@ -1,7 +1,10 @@
 {
   "name": "Car DLC album",
+  "id": "dlc-car-album",
   "version": 1,
   "author": "NoxyMe",
   "description": "Brings back the car DLC album the game leaves commented out (\"DLC\"), playable: \"The Trials\", then \"Car\", which finishing the first unlocks. Only its two tracks whose levels shipped whole: its preview track (whose level never shipped where the game looks, and which crashed), a \"coming soon\" one and a playtest one are left out. Changes Platformer/recordList.gm.",
-  "category": "unused_content"
+  "category": "unused_content",
+  "platforms": ["psvita"],
+  "entities": []
 }

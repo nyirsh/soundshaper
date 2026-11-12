@@ -1,7 +1,10 @@
 {
   "name": "Speedrun timer",
+  "id": "speedrun-timer",
   "version": 2,
   "author": "nyirsh",
   "description": "Shows a running timer at the top right while you play a level: the time since you spawned, as the pause menu shows it. Not shown in the editor or while a level loads. Changes Platformer/Main.gm.",
-  "category": "qol"
+  "category": "qol",
+  "platforms": ["psvita"],
+  "entities": []
 }
