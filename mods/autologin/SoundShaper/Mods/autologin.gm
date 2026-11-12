@@ -1,0 +1,164 @@
+// autologin: signs in to the server at startup in Europe (SCEE) too, and signs back in when the connection drops
+// (e.g. the server ending the session after a while without activity), in every region.
+//
+// At startup: the game does it itself outside Europe, but only if PSN is already signed in as the save finishes loading;
+// on the Vita PSN signs in only when a game asks it to, so it never is. This asks, as the sign-in popup does: once the
+// save is loaded it calls goOnline(), which signs in to PSN and then the server, trying again (3 tries in all) if that
+// fails.
+//
+// Afterwards it watches: when the game goes from online to offline, and stays offline for a few seconds, it signs back
+// in the same way (3 tries), PSN too if that signed out. Not when a sign-in was cancelled: that was the player's doing.
+//
+// Each step is shown as this mod's status in the Mods list, and signing back in as a toast.
+
+global AUTOLOGIN;
+if (!?AUTOLOGIN) {
+    AUTOLOGIN = {
+        RETRY_AFTER_MS = 10000,
+        MAX_TRIES = 3,
+        SETTLE_MS = 2000,        // after the save loads, before the first look, as the game's own start-up finishes
+        RECONNECT_AFTER_MS = 3000, // offline this long after being online, before signing back in
+
+        stage = "save",          // save, settle, signing, watching
+        reconnecting = false,    // signing in again after the connection dropped, rather than at startup
+        waitedMs = 0,
+        sinceTryMs = 0,
+        tries = 0,
+        wasOnline = false,       // online since the last sign-in, so going offline means it dropped
+        offlineMs = 0,
+
+        status = function(text) {
+            MODCORE_SetStatus("autologin", text);
+            GameSystem.trace("autologin: ", text);
+        },
+
+        toast = function(text) {
+            TOAST_ShowTitled("Auto login", text);
+        },
+
+        watch = function(text) {
+            this.stage = "watching";
+            this.wasOnline = OnlineCoordinator_IsOnline();
+            this.offlineMs = 0;
+            this.status(text);
+        },
+
+        update = function(msElapsed) {
+            global SAVE_DATA;
+
+            if (this.stage == "watching") {
+                this.updateWatching(msElapsed);
+                return false;
+            }
+            if (this.stage == "save") {
+                if (!?SAVE_DATA) {
+                    return false;
+                }
+                this.stage = "settle";
+                this.waitedMs = 0;
+                return false;
+            }
+            if (this.stage == "settle") {
+                this.waitedMs += msElapsed;
+                if (this.waitedMs >= this.SETTLE_MS) {
+                    if (OnlineCoordinator_IsOnline()) {
+                        this.watch("Signed in");
+                    } else if (!Localization_IsSCEE()) {
+                        this.watch("Not European, so the game signs in by itself; will sign back in if it drops");
+                    } else {
+                        // as the sign-in popup does: goOnline signs in to PSN too, so no waiting for it first
+                        this.startSigningIn(false);
+                    }
+                }
+                return false;
+            }
+
+            // signing: wait while it connects; if it ends up offline, try again a little later
+            if (OnlineCoordinator_IsOnline()) {
+                if (this.reconnecting) {
+                    this.watch("Signed back in after the connection dropped");
+                } else {
+                    this.watch("Signed in at startup");
+                }
+                return false;
+            }
+            if (OnlineCoordinator_IsWaitingForEulaAcceptance()) {
+                this.watch("Stopped: the server's Terms of Use need accepting (open the Community screen)");
+                return false;
+            }
+            if (OnlineCoordinator_IsConnecting()) {
+                return false;
+            }
+            this.sinceTryMs += msElapsed;
+            if (this.sinceTryMs < this.RETRY_AFTER_MS) {
+                return false;
+            }
+            if (this.tries >= this.MAX_TRIES) {
+                local error = OnlineCoordinator_GetLastError();
+                if (this.reconnecting) {
+                    this.toast("Couldn't sign back in");
+                }
+                this.watch("Sign-in failed " + this.tries + " times (last error " + error + ")");
+                return false;
+            }
+            this.signIn();
+            return false;
+        },
+
+        // Online: remember it. Offline after being online, for a while: sign back in (to PSN too, if that signed out),
+        // unless the player cancelled a sign-in.
+        updateWatching = function(msElapsed) {
+            if (OnlineCoordinator_IsOnline()) {
+                if (!this.wasOnline) {
+                    this.status("Signed in");
+                }
+                this.wasOnline = true;
+                this.offlineMs = 0;
+                return;
+            }
+            if (!this.wasOnline || OnlineCoordinator_IsConnecting()) {
+                this.offlineMs = 0;
+                return;
+            }
+            this.offlineMs += msElapsed;
+            if (this.offlineMs < this.RECONNECT_AFTER_MS) {
+                return;
+            }
+
+            local error = OnlineCoordinator_GetLastError();
+            if (OnlineCoordinator_IsWaitingForEulaAcceptance()) {
+                this.wasOnline = false;
+                this.status("Signed out: the server's Terms of Use need accepting (open the Community screen)");
+                return;
+            }
+            if (?EError_NETWORK_PLATFORM_LOGIN_CANCEL && error == EError_NETWORK_PLATFORM_LOGIN_CANCEL) {
+                this.wasOnline = false;
+                this.status("Signed out (error " + error + "), so not signing back in");
+                return;
+            }
+            GameSystem.trace("autologin: the connection dropped (last error ", error, "), signing back in");
+            this.toast("Signing back in...");
+            this.startSigningIn(true);
+        },
+
+        startSigningIn = function(reconnecting) {
+            this.stage = "signing";
+            this.reconnecting = reconnecting;
+            this.tries = 0;
+            this.signIn();
+        },
+
+        signIn = function() {
+            this.tries += 1;
+            this.sinceTryMs = 0;
+            local what = "Signing in";
+            if (this.reconnecting) {
+                what = "Signing back in";
+            }
+            this.status(what + " (try " + this.tries + " of " + this.MAX_TRIES + ")...");
+            GAMEUPDATEDATA.goOnline();
+        },
+    };
+    AUTOLOGIN.status("Waiting for the game to load");
+    GAMEUPDATEDATA.registerAction(AUTOLOGIN);
+}
