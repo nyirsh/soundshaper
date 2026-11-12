@@ -13,7 +13,7 @@ include("$ENV{VITASDK}/share/vita.cmake" REQUIRED)
 
 set(VITA_APP_NAME "SoundShaper")
 set(VITA_TITLEID "SSHP00001")
-set(VITA_VERSION "01.40")
+set(VITA_VERSION "01.41")
 
 set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -Wall -O2 -std=gnu99")
 
