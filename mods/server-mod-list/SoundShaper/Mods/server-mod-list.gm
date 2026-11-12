@@ -1,0 +1,11 @@
+// server-mod-list: each time the game signs in to a server with the API, sends it the installed mods
+// (SoundShaper's mods.json, as it is: { "generated_by": ..., "mods": [ ... ] }) on the channel "modlist".
+
+SERVERAPI_OnLogin({
+    execute = function() {
+        local list = MODCORE_GetList();
+        if (?list) {
+            SERVERAPI_Send("server-mod-list", "modlist", list, null, null);
+        }
+    }
+});
