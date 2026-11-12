@@ -5,7 +5,7 @@
   "author": "turecross321",
   "description": "Tells the game server which mods you have installed.",
   "category": "online",
-  "platforms": ["psvita"],
+  "platforms": ["ps3", "psvita", "ps4", "rpcs3", "openegg"],
   "entities": [],
   "dependencies": ["mod-core", "server-api"]
 }
