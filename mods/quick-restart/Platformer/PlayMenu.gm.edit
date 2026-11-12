@@ -1,4 +1,5 @@
-# Circle restarts the level, as the pause menu's Retry button does (Platformer/PauseProcessBase.gm)
+# Circle restarts the level, as the pause menu's Retry button does (Platformer/PauseProcessBase.gm), with a toast
+# saying so. The level restarts once the toast is on screen, so it shows while the game is frozen restarting.
 
 @@ before any-indent
 if (DEBUG_KEYS_ON && ((Input.isKeyPressed(JOYSTICK0_SELECT)&&kc==JOYSTICK0_TRIANGLE) || kc==KEYBOARD_F1)) {
@@ -7,6 +8,15 @@ if (DEBUG_KEYS_ON && ((Input.isKeyPressed(JOYSTICK0_SELECT)&&kc==JOYSTICK0_TRIAN
 // Not while R1 and Triangle are held: R1 + Triangle + Circle is the no-clip cheat.
 if (kc == JOYSTICK0_CIRCLE && !gameProcess.inMenuMode
     && !(Input.isKeyPressed(JOYSTICK0_R1) && Input.isKeyPressed(JOYSTICK0_TRIANGLE))) {
+    QUICKRESTART_Request();
+}
+@@ end
+
+@@ before
+global Platformer_PlayMenu=function(_process){
+@@ insert
+// quick-restart: restarts the level as the pause menu's Retry does
+global QUICKRESTART_Restart = function() {
     local mainProcess = GameSystem.getProcess("Platformer_Main");
     if (?mainProcess) {
         mainProcess.userResetLevel();
@@ -16,5 +26,49 @@ if (kc == JOYSTICK0_CIRCLE && !gameProcess.inMenuMode
         }
         mainProcess.setGlobalVolume(1);
     }
-}
+};
+
+global QUICKRESTART_PENDING = false;
+
+// Shows the toast, then restarts once it is on screen (or after 250 ms, if it never shows). When another toast is up,
+// restarts straight away.
+global QUICKRESTART_Request = function() {
+    global QUICKRESTART_PENDING;
+    if (QUICKRESTART_PENDING) {
+        return;
+    }
+    if (TOAST_IsShowing()) {
+        QUICKRESTART_Restart();
+        return;
+    }
+    local action = {
+        fadeIn = false,
+        shown = false,
+        waited = 0,
+        onShown = function() {
+            this.shown = true;
+        },
+        update = function(msElapsed) {
+            global QUICKRESTART_PENDING;
+            this.waited += msElapsed;
+            if (!this.shown && this.waited < 250) {
+                return false;
+            }
+            QUICKRESTART_PENDING = false;
+            QUICKRESTART_Restart();
+            return true;
+        },
+    };
+    if (!TOAST_ShowTitled("Quick restart", "Restarting level", 1500, action)) {
+        QUICKRESTART_Restart();
+        return;
+    }
+    global GAMEUPDATEDATA;
+    if (!GAMEUPDATEDATA.registerAction(action)) {
+        QUICKRESTART_Restart();
+        return;
+    }
+    QUICKRESTART_PENDING = true;
+};
+
 @@ end
