@@ -1,0 +1,11 @@
+{
+  "name": "Server API",
+  "id": "server-api",
+  "version": 1,
+  "author": "turecross321",
+  "description": "Custom HTTP requests with game server.",
+  "category": "other",
+  "platforms": ["ps3", "psvita", "ps4", "rpcs3", "openegg"],
+  "entities": [],
+  "dependencies": ["mod-core"]
+}

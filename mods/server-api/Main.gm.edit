@@ -1,0 +1,13 @@
+# Loads the server API with the game's other scripts, and starts it once the game is set up
+
+@@ after
+GameMonkeyScript.loadScript("Platformer/CoryPopup.gm");
+@@ insert
+GameMonkeyScript.loadScript("SoundShaper/ServerApi.gm");
+@@ end
+
+@@ after any-indent
+GAMEUPDATEDATA.constructor();
+@@ insert
+SERVERAPI_Start();
+@@ end
