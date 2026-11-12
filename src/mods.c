@@ -58,6 +58,19 @@ void mods_platform_names(unsigned platforms, char *out, size_t len)
     }
 }
 
+/* Whether a path from a mod's mod.json stays in its folder: no backslashes, not from the root or a drive, and no ".." */
+static int inside_folder(const char *path)
+{
+    if (!path[0] || strchr(path, '\\') || path[0] == '/' || strchr(path, ':')) return 0;
+    for (const char *p = path; *p;) {
+        size_t n = strcspn(p, "/");
+        if (n == 2 && p[0] == '.' && p[1] == '.') return 0;
+        p += n;
+        if (*p) p++;
+    }
+    return 1;
+}
+
 /* A string field's value, when the value is a string; any other kind of value is skipped, and not counted as there */
 static int string_field(json_cursor *c, char *out, size_t cap)
 {
@@ -152,6 +165,29 @@ static int parse_info(json_cursor *c, mod_info *m)
         } else if (strcmp(key, "entities") == 0) {
             if ((r = string_list(c, &m->entities[0][0], sizeof(m->entities[0]), MOD_MAX_ENTITIES, &m->entity_count, &why)) < 0) return -1;
             if (r && !why) seen |= HAS_ENTITIES;
+        } else if (strcmp(key, "changelog") == 0) {
+            /* Not needed: text, or null */
+            if (json_peek(c) == 'n') {
+                if (json_skip_value(c) < 0) return -1;
+            } else {
+                if ((r = string_field(c, m->changelog, sizeof(m->changelog))) < 0) return -1;
+                if (!r) why = "is not text";
+            }
+        } else if (strcmp(key, "screenshots") == 0) {
+            /* Not needed: a list of paths in the mod's folder, or null */
+            if (json_peek(c) == 'n') {
+                if (json_skip_value(c) < 0) return -1;
+            } else {
+                if ((r = string_list(c, &m->screenshots[0][0], sizeof(m->screenshots[0]), MOD_MAX_SCREENSHOTS, &m->screenshot_count,
+                                     &why)) < 0)
+                    return -1;
+                if (!r) why = "is not a list";
+                for (int i = 0; !why && i < m->screenshot_count; i++) {
+                    char *p = m->screenshots[i];
+                    if (strncmp(p, "./", 2) == 0) memmove(p, p + 2, strlen(p + 2) + 1);
+                    if (!inside_folder(p)) why = "has a path that is not in the mod's folder";
+                }
+            }
         } else if (strcmp(key, "dependencies") == 0) {
             /* Not needed; when it is there, it has to be a list */
             if ((r = string_list(c, &m->dependencies[0][0], sizeof(m->dependencies[0]), MOD_MAX_DEPENDENCIES, &m->dependency_count,
@@ -378,9 +414,19 @@ int mods_list(const char *root, mod_info **mods, int *count)
     return 0;
 }
 
+/* Whether version a is higher than b, both numbers as mod.json writes them */
+static int version_newer(const char *a, const char *b)
+{
+    if (!a[0] || !b[0]) return 0;
+    return strtod(a, 0) > strtod(b, 0);
+}
+
 int mods_read_installed(const char *path, mod_info *mods, int count, char *missing, size_t missing_len)
 {
-    for (int i = 0; i < count; i++) mods[i].installed = mods[i].enabled = 0;
+    for (int i = 0; i < count; i++) {
+        mods[i].installed = mods[i].enabled = mods[i].update = 0;
+        mods[i].installed_version[0] = 0;
+    }
     if (missing_len) missing[0] = 0;
     buf text = { 0 };
     if (read_file(path, &text) < 0) return 0;
@@ -406,6 +452,10 @@ int mods_read_installed(const char *path, mod_info *mods, int count, char *missi
                             if (!mods[i].valid) continue;
                             if ((seen & HAS_ID) ? strcmp(mods[i].id, info.id) != 0 : strcmp(mods[i].title, info.title) != 0) continue;
                             mods[i].installed = mods[i].enabled = found = 1;
+                            if (seen & HAS_VERSION) {
+                                snprintf(mods[i].installed_version, sizeof(mods[i].installed_version), "%s", info.version);
+                                mods[i].update = version_newer(mods[i].version, info.version);
+                            }
                         }
                         if (!(seen & HAS_NAME)) snprintf(info.title, sizeof(info.title), "%s", info.id);
                         if (!found) {
@@ -653,7 +703,16 @@ static int current(overlay *o, const char *key, const char *relative, const psar
 }
 
 /* One mod into the overlay: 0, or -1 with why not, when the overlay is to be as it was */
-static int apply_mod(const char *folder, overlay *o, const psarc *base, const psarc *patch, int *files, char *err, size_t err_len)
+/* Whether a file in a mod's folder is one of its screenshots: about the mod, not a game file */
+static int is_screenshot(const mod_info *m, const char *relative)
+{
+    for (int i = 0; i < m->screenshot_count; i++)
+        if (strcmp(m->screenshots[i], relative) == 0) return 1;
+    return 0;
+}
+
+static int apply_mod(const mod_info *m, const char *folder, overlay *o, const psarc *base, const psarc *patch, int *files, char *err,
+                     size_t err_len)
 {
     file_list l = { 0 };
     buf file = { 0 }, source = { 0 };
@@ -668,8 +727,10 @@ static int apply_mod(const char *folder, overlay *o, const psarc *base, const ps
         for (int i = 0; i < l.count; i++) {
             const char *relative = l.paths[i];
             int is_edit = ends_with(relative, ".edit");
-            /* mod.json, and a README at the top, are about the mod: not game files */
-            if (is_edit != pass || strcmp(relative, MODS_INFO_NAME) == 0 || strcasecmp(relative, MODS_README_NAME) == 0) continue;
+            /* mod.json, a README at the top, and its screenshots are about the mod: not game files */
+            if (is_edit != pass || strcmp(relative, MODS_INFO_NAME) == 0 || strcasecmp(relative, MODS_README_NAME) == 0 ||
+                is_screenshot(m, relative))
+                continue;
 
             char target[1024], key[1024], full[1024];
             snprintf(target, sizeof(target), "%.*s", (int)(strlen(relative) - (is_edit ? 5 : 0)), relative);
@@ -760,7 +821,7 @@ int mods_build(const char *root, mod_info *mods, int count, const psarc *base, c
             snprintf(folder, sizeof(folder), "%s/%s", root, mods[m].folder);
             if (!why[0]) {
                 if (overlay_copy(&saved, &o) < 0) { snprintf(err, err_len, "out of memory"); goto done; }
-                if (apply_mod(folder, &o, base, patch, &files, why, sizeof(why)) < 0) {
+                if (apply_mod(&mods[m], folder, &o, base, patch, &files, why, sizeof(why)) < 0) {
                     overlay_free(&o);
                     o = saved;
                     saved = (overlay){ 0 };

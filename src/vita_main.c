@@ -88,10 +88,20 @@ static mod_info *mods;
 static int mod_count, selected, scroll;
 static int missing_installed; /* mods mods.json names whose folders are gone */
 
-/* Whether the choice differs from what is installed */
+/* Chosen mods whose folders now have a newer version than the one installed */
+static int update_count(void)
+{
+    int n = 0;
+    for (int i = 0; i < mod_count; i++)
+        if (mods[i].enabled && mods[i].update)
+            n++;
+    return n;
+}
+
+/* Whether the choice differs from what is installed, or a chosen mod has an update */
 static int changed(void)
 {
-    if (missing_installed)
+    if (missing_installed || update_count())
         return 1;
     for (int i = 0; i < mod_count; i++)
         if (mods[i].enabled != mods[i].installed)
@@ -305,6 +315,22 @@ static void load_mods(int keep_choice)
     for (int i = 0; i < mod_count; i++)
         if (mods[i].enabled && mods[i].valid)
             mods_set_enabled(mods, mod_count, i, 1);
+    /* Installed mods that have a newer version in their folders now */
+    int updates = update_count();
+    if (updates && !keep_choice)
+    {
+        char message[200];
+        int first = 0;
+        while (!(mods[first].enabled && mods[first].update))
+            first++;
+        if (updates == 1)
+            snprintf(message, sizeof(message), "%s has an update (version %s to %s). START installs it.", mods[first].title,
+                     mods[first].installed_version, mods[first].version);
+        else
+            snprintf(message, sizeof(message), "%d installed mods have updates, such as %s. START installs them.", updates,
+                     mods[first].title);
+        say_in(CHANGED, message);
+    }
     if (selected >= mod_count)
         selected = mod_count ? mod_count - 1 : 0;
 }
@@ -371,7 +397,10 @@ typedef enum
     GLYPH_DPAD,
     GLYPH_STICK,
     GLYPH_START,
-    GLYPH_SELECT
+    GLYPH_SELECT,
+    GLYPH_TRIANGLE,
+    GLYPH_L,
+    GLYPH_R
 } glyph;
 typedef struct
 {
@@ -387,20 +416,26 @@ typedef struct
 /* The bars' labels, in this size */
 #define BAR_SIZE 18
 
-static const char *key_name(glyph g) { return g == GLYPH_START ? "START" : "SELECT"; }
+/* Buttons drawn as their names on a key cap: START, SELECT and the shoulder buttons */
+static int is_key(glyph g) { return g == GLYPH_START || g == GLYPH_SELECT || g == GLYPH_L || g == GLYPH_R; }
+
+static const char *key_name(glyph g)
+{
+    return g == GLYPH_START ? "START" : g == GLYPH_SELECT ? "SELECT" : g == GLYPH_L ? "L" : "R";
+}
 
 static int key_width(glyph g) { return text_width(KEY_SIZE, key_name(g)) + 14; }
 
 /* How much room a button takes in the bar */
 static int glyph_width(glyph g)
 {
-    return g == GLYPH_START || g == GLYPH_SELECT ? key_width(g) + 8 : 22;
+    return is_key(g) ? key_width(g) + 8 : 22;
 }
 
 /* A button's symbol in a 16-pixel square at x, y, in colour c over the colour under it */
 static void draw_glyph(int x, int y, glyph g, unsigned c, unsigned under)
 {
-    if (g == GLYPH_START || g == GLYPH_SELECT)
+    if (is_key(g))
     {
         /* Its name, in the colour under it, on a key cap with rounded corners */
         int w = key_width(g), h = 20, top = y + 8 - h / 2;
@@ -428,6 +463,16 @@ static void draw_glyph(int x, int y, glyph g, unsigned c, unsigned under)
         vita2d_draw_rectangle(x + 2, y + 12, 12, 2, c);
         vita2d_draw_rectangle(x + 2, y + 2, 2, 12, c);
         vita2d_draw_rectangle(x + 12, y + 2, 2, 12, c);
+    }
+    else if (g == GLYPH_TRIANGLE)
+    {
+        /* Its outline: two sides of 2-pixel steps from the top, and the base */
+        for (int i = 0; i < 12; i++)
+        {
+            vita2d_draw_rectangle(x + 7 - i / 2, y + 1 + i, 2, 2, c);
+            vita2d_draw_rectangle(x + 7 + i / 2, y + 1 + i, 2, 2, c);
+        }
+        vita2d_draw_rectangle(x + 1, y + 12, 14, 2, c);
     }
     else if (g == GLYPH_DPAD)
     {
@@ -535,6 +580,171 @@ static void draw_task(void)
     draw_bar(task_state == TASK_RUNNING ? &waiting : &back, 1);
 }
 
+/* ---- A mod's details: all of its description, its changelog, and its screenshots ---- */
+
+#define DETAILS_TOP 150             /* the first line of text */
+#define DETAILS_LINES 96            /* lines of text kept, at most */
+#define DETAILS_VISIBLE 17          /* lines of text that fit above the bar */
+#define DETAILS_TEXT_WIDE 900       /* how wide the text is without screenshots */
+#define DETAILS_TEXT_NARROW 440     /* and with, which are at its right */
+#define SHOT_X 490
+#define SHOT_Y 132
+#define SHOT_W 440
+#define SHOT_H 248                  /* 16:9, as the game's screen */
+
+static int details_open, details_mod, details_scroll, details_shot, details_line_count;
+static char details_lines[DETAILS_LINES][DESC_LINE_LEN];
+static unsigned details_colors[DETAILS_LINES];
+static vita2d_texture *details_texture;
+static char details_note[160]; /* why the screenshot is not shown, when it is not */
+
+/* Text wrapped onto the details' lines, in a colour */
+static void details_add(const char *text, unsigned color, int width)
+{
+    int room = DETAILS_LINES - details_line_count;
+    if (room <= 0)
+        return;
+    int n = wrap_text(text, DESC_SIZE, width, details_lines + details_line_count, room);
+    if (n > room)
+        n = room;
+    for (int i = 0; i < n; i++)
+        details_colors[details_line_count + i] = color;
+    details_line_count += n;
+}
+
+static void details_free_texture(void)
+{
+    if (details_texture)
+    {
+        /* Not while the GPU may still be drawing it */
+        vita2d_wait_rendering_done();
+        vita2d_free_texture(details_texture);
+        details_texture = 0;
+    }
+}
+
+/* The screenshot shown loaded: PNG and JPEG, by what the file starts with; WebP and others are said, not shown */
+static void details_load_shot(void)
+{
+    details_free_texture();
+    details_note[0] = 0;
+    const mod_info *m = &mods[details_mod];
+    if (details_shot >= m->screenshot_count)
+        return;
+    char path[512];
+    snprintf(path, sizeof(path), "%s/%s/%s", MODS_ROOT, m->folder, m->screenshots[details_shot]);
+    unsigned char head[12] = {0};
+    FILE *f = fopen(path, "rb");
+    if (!f)
+    {
+        snprintf(details_note, sizeof(details_note), "Not found: %s", m->screenshots[details_shot]);
+        return;
+    }
+    size_t got = fread(head, 1, sizeof(head), f);
+    fclose(f);
+    if (got >= 8 && memcmp(head, "\x89PNG\r\n\x1a\n", 8) == 0)
+        details_texture = vita2d_load_PNG_file(path);
+    else if (got >= 3 && head[0] == 0xFF && head[1] == 0xD8 && head[2] == 0xFF)
+        details_texture = vita2d_load_JPEG_file(path);
+    else if (got >= 12 && memcmp(head, "RIFF", 4) == 0 && memcmp(head + 8, "WEBP", 4) == 0)
+    {
+        snprintf(details_note, sizeof(details_note), "WebP images can't be shown here, only on the website.");
+        return;
+    }
+    else
+    {
+        snprintf(details_note, sizeof(details_note), "Not a PNG, JPEG or WebP image: %s", m->screenshots[details_shot]);
+        return;
+    }
+    if (!details_texture)
+        snprintf(details_note, sizeof(details_note), "Could not be loaded: %s", m->screenshots[details_shot]);
+}
+
+static void open_details(int index)
+{
+    const mod_info *m = &mods[index];
+    details_open = 1;
+    details_mod = index;
+    details_scroll = details_shot = details_line_count = 0;
+    int width = m->screenshot_count ? DETAILS_TEXT_NARROW : DETAILS_TEXT_WIDE;
+    if (m->dependency_count)
+    {
+        char needs[DESC_LINE_LEN * 4] = "Needs: ";
+        for (int d = 0; d < m->dependency_count; d++)
+        {
+            int k = mods_find(mods, mod_count, m->dependencies[d]);
+            size_t used = strlen(needs);
+            snprintf(needs + used, sizeof(needs) - used, "%s%s", d ? ", " : "", k >= 0 ? mods[k].title : m->dependencies[d]);
+        }
+        details_add(needs, MUTED, width);
+        details_add("", TEXT, width);
+    }
+    details_add(m->description[0] ? m->description : "No description.", m->description[0] ? TEXT : MUTED, width);
+    if (m->changelog[0])
+    {
+        char heading[64];
+        snprintf(heading, sizeof(heading), "What's new in version %s", m->version);
+        details_add("", TEXT, width);
+        details_add(heading, GOOD, width);
+        details_add(m->changelog, TEXT, width);
+    }
+    details_load_shot();
+}
+
+static void close_details(void)
+{
+    details_free_texture();
+    details_open = 0;
+}
+
+static void draw_details(void)
+{
+    const mod_info *m = &mods[details_mod];
+    text_draw(30, 108, TEXT, 23, m->title);
+    if (m->update)
+        text_drawf(30, 132, GOOD, DESC_SIZE, "By %s   |   Version %s (%s installed)   |   %s", m->author, m->version, m->installed_version,
+                   m->category);
+    else
+        text_drawf(30, 132, GOOD, DESC_SIZE, "By %s   |   Version %s   |   %s", m->author, m->version, m->category);
+
+    for (int i = details_scroll; i < details_line_count && i < details_scroll + DETAILS_VISIBLE; i++)
+        text_draw(30, DETAILS_TOP + 14 + (i - details_scroll) * DESC_LINE_HEIGHT, details_colors[i], DESC_SIZE, details_lines[i]);
+    if (details_scroll + DETAILS_VISIBLE < details_line_count)
+        text_draw(30, DETAILS_TOP + 14 + DETAILS_VISIBLE * DESC_LINE_HEIGHT, MUTED, DESC_SIZE, "...");
+
+    if (m->screenshot_count)
+    {
+        int top = SHOT_Y + 18;
+        draw_card(SHOT_X, top, SHOT_W, SHOT_H, RGBA8(199, 179, 142, 255));
+        if (details_texture)
+        {
+            /* As big as fits, keeping its shape, in the middle of the card */
+            float w = vita2d_texture_get_width(details_texture), h = vita2d_texture_get_height(details_texture);
+            float scale = SHOT_W / w < SHOT_H / h ? SHOT_W / w : SHOT_H / h;
+            vita2d_draw_texture_scale(details_texture, SHOT_X + (SHOT_W - w * scale) / 2, top + (SHOT_H - h * scale) / 2, scale, scale);
+        }
+        else
+        {
+            char lines[3][DESC_LINE_LEN];
+            int n = wrap_text(details_note, DESC_SIZE, SHOT_W - 40, lines, 3);
+            for (int l = 0; l < n && l < 3; l++)
+                text_draw(SHOT_X + 20, top + SHOT_H / 2 + (l - n / 2) * DESC_LINE_HEIGHT, MUTED, DESC_SIZE, lines[l]);
+        }
+        char counter[32];
+        snprintf(counter, sizeof(counter), "Screenshot %d of %d", details_shot + 1, m->screenshot_count);
+        text_draw(SHOT_X + SHOT_W - text_width(DESC_SIZE, counter), top + SHOT_H + 22, MUTED, DESC_SIZE, counter);
+    }
+
+    hint hints[3];
+    int n = 0;
+    hints[n++] = (hint){GLYPH_CIRCLE, GLYPH_NONE, "Back"};
+    if (details_line_count > DETAILS_VISIBLE)
+        hints[n++] = (hint){GLYPH_DPAD, GLYPH_STICK, "Scroll"};
+    if (m->screenshot_count > 1)
+        hints[n++] = (hint){GLYPH_L, GLYPH_R, "Screenshots"};
+    draw_bar(hints, n);
+}
+
 static void draw(void)
 {
     vita2d_start_drawing();
@@ -568,6 +778,10 @@ static void draw(void)
         static const hint chooser[] = {{GLYPH_DPAD, GLYPH_STICK, "Choose"}, {GLYPH_CROSS, GLYPH_NONE, "Toggle"}};
         draw_bar(chooser, 2);
     }
+    else if (details_open)
+    {
+        draw_details();
+    }
     else
     {
         int y = LIST_TOP, rows = visible_rows();
@@ -586,8 +800,14 @@ static void draw(void)
             /* A mod without a good mod.json cannot be chosen: what is wrong with it is at the right, in red */
             if (!m->valid)
                 text_draw(930 - text_width(16, m->error), y, BAD, 16, m->error);
-            /* At the right, a chosen mod another chosen mod needs says so; any other, its folder when its name is not that already:
-               taupe, or a dimmed beige on the bar */
+            /* At the right, a chosen mod with an update says so, in ochre; a chosen mod another chosen mod needs says so; any other,
+               its folder when its name is not that already: taupe, or a dimmed beige on the bar */
+            else if (m->enabled && m->update)
+            {
+                char right[96];
+                snprintf(right, sizeof(right), "update: version %s to %s", m->installed_version, m->version);
+                text_draw(930 - text_width(16, right), y, i == selected ? SELECTED_FOLDER : CHANGED, 16, right);
+            }
             else
             {
                 char right[160];
@@ -624,7 +844,11 @@ static void draw(void)
                     first = wrap_text(needs, DESC_SIZE, DESC_WIDTH, lines, 1);
                 }
                 int n = first + wrap_text(m->description, DESC_SIZE, DESC_WIDTH, lines + first, DESC_LINES - first);
-                text_drawf(30, top + 24, GOOD, DESC_SIZE, "By %s   |   Version %s   |   %s", m->author, m->version, m->category);
+                if (m->update)
+                    text_drawf(30, top + 24, GOOD, DESC_SIZE, "By %s   |   Version %s (%s installed)   |   %s", m->author, m->version,
+                               m->installed_version, m->category);
+                else
+                    text_drawf(30, top + 24, GOOD, DESC_SIZE, "By %s   |   Version %s   |   %s", m->author, m->version, m->category);
                 for (int l = 0; l < n; l++)
                     text_draw(30, top + 24 + (l + 1) * DESC_LINE_HEIGHT, l < first ? MUTED : TEXT, DESC_SIZE, lines[l]);
                 if (n == first)
@@ -649,13 +873,15 @@ static void draw(void)
         }
 
         /* Install only when the choice differs from what is installed */
-        hint hints[5];
+        hint hints[6];
         int n = 0;
         if (mod_count)
         {
             hints[n++] = (hint){GLYPH_DPAD, GLYPH_STICK, "Choose"};
             hints[n++] = (hint){GLYPH_CROSS, GLYPH_NONE, "Toggle"};
         }
+        if (mod_count && mods[selected].valid)
+            hints[n++] = (hint){GLYPH_TRIANGLE, GLYPH_NONE, "Details"};
         if (title_count > 1)
             hints[n++] = (hint){GLYPH_SQUARE, GLYPH_NONE, "Change Game"};
         hints[n++] = (hint){GLYPH_SELECT, GLYPH_NONE, "Refresh"};
@@ -1135,6 +1361,26 @@ int main(void)
             if (pressed & SCE_CTRL_CROSS)
                 choose_game(chooser_selected);
         }
+        else if (details_open)
+        {
+            if (pressed & SCE_CTRL_CIRCLE)
+                close_details();
+            if ((pressed & SCE_CTRL_DOWN) && details_scroll + DETAILS_VISIBLE < details_line_count)
+                details_scroll++;
+            if ((pressed & SCE_CTRL_UP) && details_scroll > 0)
+                details_scroll--;
+            int shots = mods[details_mod].screenshot_count;
+            if (shots > 1 && (pressed & (SCE_CTRL_RTRIGGER | SCE_CTRL_R1 | SCE_CTRL_RIGHT)))
+            {
+                details_shot = (details_shot + 1) % shots;
+                details_load_shot();
+            }
+            if (shots > 1 && (pressed & (SCE_CTRL_LTRIGGER | SCE_CTRL_L1 | SCE_CTRL_LEFT)))
+            {
+                details_shot = (details_shot + shots - 1) % shots;
+                details_load_shot();
+            }
+        }
         else
         {
             if ((pressed & SCE_CTRL_DOWN) && selected + 1 < mod_count)
@@ -1151,6 +1397,8 @@ int main(void)
                 scroll = mod_count > rows ? mod_count - rows : 0;
             if ((pressed & SCE_CTRL_CROSS) && mod_count && mods[selected].valid)
                 toggle(selected);
+            if ((pressed & SCE_CTRL_TRIANGLE) && mod_count && mods[selected].valid)
+                open_details(selected);
             if (pressed & SCE_CTRL_SELECT)
                 load_mods(1);
             if ((pressed & SCE_CTRL_SQUARE) && title_count > 1)

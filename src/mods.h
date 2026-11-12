@@ -8,7 +8,7 @@
  * is at the path it has in the game's archives: a plain file replaces the one there, or is added; a file ending in .edit changes part
  * of the one there (see edits.h). mod.json at its top is not a game file: it says what the mod is (name, id, version, author,
  * description, category, platforms, entities, and the mods it needs), and every mod has to have one, or it is listed but cannot be
- * installed.
+ * installed. It can also have a changelog and screenshots, as the server allows: the screenshots are not game files either.
  *
  * A mod is applied whole or not at all: when one of its edits cannot be made, nothing of it is, and it is said why.
  */
@@ -28,6 +28,9 @@ enum
 #define MOD_ID_LEN 64           /* the longest id, of a mod or an entity, with its NUL */
 #define MOD_MAX_ENTITIES 32
 #define MOD_MAX_DEPENDENCIES 16
+#define MOD_MAX_SCREENSHOTS 6   /* as the server allows */
+#define MOD_PATH_LEN 256        /* the longest path of a screenshot in a mod's folder, with its NUL */
+#define MOD_CHANGELOG_LEN 4096  /* the server allows 4000 characters */
 
 typedef struct
 {
@@ -43,10 +46,15 @@ typedef struct
     int entity_count;
     char dependencies[MOD_MAX_DEPENDENCIES][MOD_ID_LEN]; /* the ids of the mods it needs; maybe none */
     int dependency_count;
+    char changelog[MOD_CHANGELOG_LEN]; /* what this version changes; maybe empty */
+    char screenshots[MOD_MAX_SCREENSHOTS][MOD_PATH_LEN]; /* PNG, JPEG or WebP images in its folder, from its top; maybe none */
+    int screenshot_count;
     int valid;              /* mod.json is there and complete; else the mod cannot be installed */
     char error[128];        /* what is wrong with it, when it is not valid */
     int enabled;   /* chosen to be applied */
     int installed; /* in the installed list read last */
+    char installed_version[32]; /* the version that list gives it, as it writes the number; empty when it gives none */
+    int update;    /* installed, and its mod.json now has a higher version than the one installed */
     int applied;   /* applied by the last build: its place in the order they were applied, from 1; 0 when it was not */
 } mod_info;
 
@@ -73,7 +81,9 @@ void mods_platform_names(unsigned platforms, char *out, size_t len);
 
 /*
  * An installed list (a mods.json, as mods_write_installed writes it): marks the mods it names installed, and enabled, and the others
- * neither. Mods are matched by id (by name, for a list written before mods had ids). Returns how many of its mods are not among mods any more, and their names, a line each, in missing.
+ * neither. Mods are matched by id (by name, for a list written before mods had ids). Each installed mod gets the version the list
+ * gives it, and is marked as having an update when its own version is now higher. Returns how many of its mods are not among mods any
+ * more, and their names, a line each, in missing.
  */
 int mods_read_installed(const char *path, mod_info *mods, int count, char *missing, size_t missing_len);
 

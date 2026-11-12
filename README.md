@@ -26,10 +26,13 @@ The list shows every mod in `ux0:data/soundshaper/`, and under it the selected m
 | Button                 |                                                                                          |
 | ---------------------- | ---------------------------------------------------------------------------------------- |
 | **D-pad / left stick** | Moves through the list.                                                                  |
+| **Triangle**           | The selected mod's details: all of its description, its changelog, and its screenshots (**L** / **R** to go through them). |
 | **X**                  | Toggle a mod (not one whose `mod.json` is missing or incomplete: it is shown in red).    |
 | **Square**             | Change game version to mod, only shown when more than one copy of the game is installed. |
 | **SELECT**             | Reaload the mods folder again.                                                           |
 | **START**              | Install the mods. Shown only when what is chosen differs from what is installed.         |
+
+When an installed mod's folder has a higher `version` in its `mod.json` than the one installed, the list says "update: version 1 to 2" next to it, the app says so when it opens, and START is shown so it can be installed.
 
 A mod that can't be applied (see below) is not installed: it stays chosen, so START stays available once it's fixed.
 
@@ -77,6 +80,8 @@ ux0:data/soundshaper/
 | `platforms`    | yes      | A list of at least one platform the mod works on: `ps3`, `psvita`, `ps4`, `rpcs3` or `openegg`. This app installs on PS Vita, so a mod without `psvita` is listed in red and can't be chosen. |
 | `entities`     | yes      | A list of the ids of the custom entities the mod adds (at most 32, each at most 63 bytes). Use `[]` if it adds none.                                                                        |
 | `dependencies` | no       | A list of the `id`s of mods this one needs (at most 16). Choosing the mod also chooses them, and un-choosing one of them also un-chooses this mod; the app says when it does, and marks a chosen mod another one needs with "needed by …". They are applied before it. A mod whose dependencies are missing or can't be installed, or that needs itself through them, is listed in red and can't be chosen; if one of them fails while installing, this mod is skipped too. |
+| `changelog`    | no       | Text: what this version changes (at most 4000 characters, as the server allows). Shown in the mod's details, under its description. |
+| `screenshots`  | no       | A list of up to 6 paths, from the mod's folder, of PNG, JPEG or WebP images (at most 2 MB each, for the server). They are not game files, so they are not installed. The app shows PNG and JPEG ones in the mod's details. Paths that leave the mod's folder make the mod invalid. |
 
 A mod without a `mod.json`, or with one that is not valid JSON, leaves out a required field, or has a field that is wrong, is still listed, but in red with what is wrong, and can't be chosen.
 

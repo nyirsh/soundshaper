@@ -40,7 +40,10 @@ int main(int argc, char **argv)
         for (int i = 0; i < count; i++) mods_set_enabled(mods, count, i, 1);
     }
     for (int i = 0; i < count; i++) {
-        printf("mod %s (%s)%s%s\n", mods[i].folder, mods[i].title, mods[i].enabled ? " - chosen" : "", mods[i].installed ? ", installed" : "");
+        printf("mod %s (%s)%s%s", mods[i].folder, mods[i].title, mods[i].enabled ? " - chosen" : "", mods[i].installed ? ", installed" : "");
+        if (mods[i].installed && mods[i].installed_version[0]) printf(" (version %s)", mods[i].installed_version);
+        if (mods[i].update) printf(", update to version %s", mods[i].version);
+        printf("\n");
         if (mods[i].valid) {
             char platforms[64];
             mods_platform_names(mods[i].platforms, platforms, sizeof(platforms));
