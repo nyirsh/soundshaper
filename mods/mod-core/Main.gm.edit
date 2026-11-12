@@ -1,0 +1,13 @@
+# Loads the mod-core helpers with the game's other scripts, and the mods' own scripts once the game is set up
+
+@@ after
+GameMonkeyScript.loadScript("Platformer/CoryPopup.gm");
+@@ insert
+GameMonkeyScript.loadScript("SoundShaper/ModCore.gm");
+@@ end
+
+@@ after any-indent
+GAMEUPDATEDATA.constructor();
+@@ insert
+MODCORE_LoadScripts();
+@@ end

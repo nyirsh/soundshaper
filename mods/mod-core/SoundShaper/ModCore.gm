@@ -1,0 +1,130 @@
+// SoundShaper mod core (the mod-core mod).
+//
+// Reads the mods.json SoundShaper adds to the game's data, once, and answers questions about it; loads each installed
+// mod's own script, SoundShaper/Mods/<its id>.gm, when the game starts; and keeps a status each mod can set, which the
+// Mods list shows. See this mod's README.md.
+
+global MODCORE;
+if (!?MODCORE) {
+    MODCORE = {
+        read = false,
+        list = null,     // mods.json as it is, or null when there is none
+        mods = {},       // its "mods": entries from 0, in the order they were applied
+        count = 0,
+        byId = {},       // the entries by id
+        statuses = {},   // what mods say about how they are doing, by id
+        scriptsLoaded = false,
+
+        load = function() {
+            if (this.read) {
+                return;
+            }
+            this.read = true;
+            local path = "mods.json";
+            if (!FILE_IsExists(path, FILEHELPER_AREA_GAMEDATA)) {
+                return;
+            }
+            local list = GameMonkeyScript.loadTableFromJsonFile(path, FILEHELPER_AREA_GAMEDATA);
+            if (!?list || typeName(list) != "table") {
+                return;
+            }
+            this.list = list;
+            if (?list.mods && typeName(list.mods) == "table") {
+                this.mods = list.mods;
+                this.count = tableCount(list.mods);
+            }
+            for (i = 0; i < this.count; i += 1) {
+                local m = this.mods[i];
+                if (?m.id) {
+                    this.byId[m.id] = m;
+                }
+            }
+        },
+    };
+}
+
+// mods.json as SoundShaper wrote it ({ "generated_by": ..., "mods": [...] }), or null when there is none
+global MODCORE_GetList = function() {
+    global MODCORE;
+    MODCORE.load();
+    return MODCORE.list;
+};
+
+// The installed mods' entries, from 0, in the order they were applied (empty when there are none)
+global MODCORE_GetAll = function() {
+    global MODCORE;
+    MODCORE.load();
+    return MODCORE.mods;
+};
+
+global MODCORE_GetCount = function() {
+    global MODCORE;
+    MODCORE.load();
+    return MODCORE.count;
+};
+
+// That mod's entry (name, id, version, author, description, category, platforms, entities, dependencies), or null
+global MODCORE_Get = function(id) {
+    global MODCORE;
+    MODCORE.load();
+    if (?MODCORE.byId[id]) {
+        return MODCORE.byId[id];
+    }
+    return null;
+};
+
+global MODCORE_IsInstalled = function(id) {
+    return ?MODCORE_Get(id);
+};
+
+// What made mods.json ("SoundShaper 1.30", say), or null when it does not say
+global MODCORE_GetGeneratedBy = function() {
+    local list = MODCORE_GetList();
+    if (?list && ?list.generated_by) {
+        return list.generated_by;
+    }
+    return null;
+};
+
+// A mod's status: a short line on how it is doing ("Connected", "3 messages waiting"), shown in the Mods list. Text, or
+// null to have none. Any mod can set its own, whenever it likes.
+global MODCORE_SetStatus = function(id, text) {
+    global MODCORE;
+    if (!?id) {
+        return;
+    }
+    if (?text && typeName(text) != "string") {
+        text = "" + text;
+    }
+    MODCORE.statuses[id] = text;
+};
+
+// That mod's status, or null when it has none
+global MODCORE_GetStatus = function(id) {
+    global MODCORE;
+    if (?id && ?MODCORE.statuses[id]) {
+        return MODCORE.statuses[id];
+    }
+    return null;
+};
+
+// Called once the game is set up (after InitGame): loads each installed mod's own script, in the order they were applied
+global MODCORE_LoadScripts = function() {
+    global MODCORE;
+    if (MODCORE.scriptsLoaded) {
+        return;
+    }
+    MODCORE.scriptsLoaded = true;
+    local mods = MODCORE_GetAll();
+    local n = MODCORE_GetCount();
+    for (i = 0; i < n; i += 1) {
+        local m = mods[i];
+        if (?m.id) {
+            local script = "SoundShaper/Mods/" + m.id + ".gm";
+            if (FILE_IsExists(script, FILEHELPER_AREA_GAMEDATA)) {
+                GameSystem.trace("mod-core: loading ", script);
+                GameMonkeyScript.loadScript(script);
+            }
+        }
+    }
+};

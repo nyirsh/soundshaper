@@ -1,0 +1,10 @@
+{
+  "name": "Mod core",
+  "id": "mod-core",
+  "version": 1,
+  "author": "turecross321",
+  "description": "Gives other mods APIs to list installed mods, set a status shown in the Mods list and load their own scripts at startup.",
+  "category": "other",
+  "platforms": ["ps3", "psvita", "ps4", "rpcs3", "openegg"],
+  "entities": []
+}
