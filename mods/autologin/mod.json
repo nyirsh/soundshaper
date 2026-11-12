@@ -1,0 +1,11 @@
+{
+  "name": "Auto login",
+  "id": "autologin",
+  "version": 1,
+  "author": "turecross321",
+  "description": "Fixes automatic login for versions of Sound Shapes where it's broken.",
+  "category": "qol",
+  "platforms": ["ps3", "psvita", "ps4", "rpcs3", "openegg"],
+  "entities": [],
+  "dependencies": ["mod-core"]
+}
