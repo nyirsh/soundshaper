@@ -1,0 +1,29 @@
+# Loads the toasts with the game's other scripts, and updates and draws them with the game's own overlays
+
+@@ before
+global InitGame=function() {
+@@ insert
+GameMonkeyScript.loadScript("SoundShaper/Toast.gm");
+
+@@ end
+
+@@ after any-indent
+this.onlineDrawState.update(msElapsed);
+@@ insert
+TOAST_Update(msElapsed);
+@@ end
+
+@@ after any-indent
+this.onlineDrawState.call("postDraw", drawList, this);
+@@ insert
+TOAST_PostDraw(drawList);
+@@ end
+
+# The game's own "signed out of PSN" toast goes through the toasts too, so it waits its turn instead of drawing over
+# them. It still takes the game offline, as its own toast did.
+@@ find any-indent
+parent.onlineDrawState.changeState(parent.ONLINEDRAWSTATE_UNEXPECTEDSIGNOUT);
+@@ replace
+TOAST_Show(_("You have been signed out of PSN.  Online features are disabled."), 4000);
+OnlineCoordinator_GoOffline();
+@@ end

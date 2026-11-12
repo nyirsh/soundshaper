@@ -1,0 +1,294 @@
+// SoundShaper toasts (the toast mod).
+//
+// Short messages in the top left corner of the screen, in the style of the game's own "You have been signed out of
+// PSN" toast (Main.gm, ONLINEDRAWSTATE_UNEXPECTEDSIGNOUT): a white rounded box with a shadow and brown text, fading in
+// and out. That one is drawn in world space at the camera's position, so it only lines up where the camera is not
+// zoomed; these are drawn on the screen itself, so they show in the same place everywhere, on every platform.
+//
+// For mods:
+//   TOAST_Show(text, ms)                queues a toast; ms is how long it is shown, optional (4000). Returns false
+//                                       when refused.
+//   TOAST_ShowTitled(title, text, ms, options)
+//                                       the same, with a bold title above the text (text may be null); options:
+//                                       fadeIn = false, onShown() (see below)
+//   TOAST_Clear()                       removes the toast being shown and those waiting
+//   TOAST_IsShowing()                   whether a toast is on screen
+//
+// Toasts are shown one at a time, in the order they were queued, from once the game is past its startup screens (the
+// main menu or a level is running). A toast's time starts once it is first drawn. See
+// this mod's README.md.
+
+GameMonkeyScript.loadScript("Platformer/QuadShadowed.gm");
+
+global TOAST_DEFAULT_MS = 4000;    // as long as the game's own toast
+global TOAST_MIN_MS = 1000;
+global TOAST_MAX_QUEUED = 16;
+global TOAST_READY_DELAY_MS = 500;  // after the main menu (or a level) has started, before the first toast
+
+global TOAST;
+if (!?TOAST) {
+    TOAST = {
+        queue = {},          // waiting toasts, from head to tail - 1
+        head = 0,
+        tail = 0,
+        current = null,      // the toast on screen
+        ready = false,       // past the startup screens: toasts wait until the main menu or a level is running
+        readyWaited = 0,
+
+        sized = false,
+
+        // sizes in world units (SW), as the game's toast has them; the screen is 36 SW high. Set the first time a
+        // toast is drawn, since SW may not be set yet when this script is loaded.
+        setSizes = function() {
+            if (this.sized) {
+                return;
+            }
+            this.sized = true;
+            this.TEXT_WIDTH = SW * 4.0 * 3.0;
+            this.TEXT_HEIGHT = SW * 1.2;
+            this.SHAPE_PADDING = SW;
+            this.POS_PADDING = SW * 2.0;
+            this.SCREEN_HEIGHT = SW * 36.0;
+            this.TITLE_GAP = SW * 0.3;     // between the title and the text
+        },
+
+        pop = function() {
+            if (this.head >= this.tail) {
+                return null;
+            }
+            local toast = this.queue[this.head];
+            this.queue[this.head] = null;
+            this.head += 1;
+            return toast;
+        },
+
+        finish = function() {
+            if (?this.current && ?this.current.shadow) {
+                this.current.shadow.unload();
+            }
+            this.current = null;
+        },
+
+        // Whether the game is past its startup screens (black, and before the game's colours are set up)
+        checkReady = function(msElapsed) {
+            if (this.ready) {
+                return true;
+            }
+            if (?GameSystem.getProcess("Platformer_MainMenu5") || ?GameSystem.getProcess("Platformer_Main")) {
+                this.readyWaited += msElapsed;
+                if (this.readyWaited >= TOAST_READY_DELAY_MS) {
+                    this.ready = true;
+                }
+            }
+            return this.ready;
+        },
+
+        update = function(msElapsed) {
+            if (!this.checkReady(msElapsed)) {
+                return;
+            }
+            if (?this.current && this.current.drawn) {
+                // its first frame has been on screen
+                if (!this.current.shownCalled) {
+                    this.current.shownCalled = true;
+                    local options = this.current.options;
+                    if (?options && ?options.onShown) {
+                        options.onShown();
+                    }
+                }
+                this.current.timer += msElapsed;
+                if (this.current.timer >= this.current.ms) {
+                    this.finish();
+                }
+            }
+            if (!?this.current) {
+                this.current = this.pop();
+            }
+        },
+
+        // Where one piece of text is, printed at 0, 0 in the font set now: { left, top, width, height }
+        measure = function(drawList, text) {
+            local pInfo = PRINTINFO();
+            pInfo.shouldDraw = false;
+            drawList.print(0, this.TEXT_WIDTH, 0, 0, text, this.TEXT_HEIGHT, TEXTALIGN_LEFT, pInfo);
+            return { left = pInfo.left, top = pInfo.top, width = pInfo.right - pInfo.left, height = pInfo.top - pInfo.bottom };
+        },
+
+        // Sizes the box for the title and text, once, the first time the toast is drawn. The title is above the text,
+        // both on the box's left, and the two together in the middle of it.
+        layout = function(drawList, toast) {
+            local width = 0.0;
+            local height = 0.0;
+            if (?toast.title) {
+                FONTHELPER_SetBoldSmallFont(drawList);
+                toast.titleBox = this.measure(drawList, toast.title);
+                width = toast.titleBox.width;
+                height = toast.titleBox.height;
+            }
+            if (?toast.text) {
+                FONTHELPER_SetNormalSmallFont(drawList);
+                toast.textBox = this.measure(drawList, toast.text);
+                if (toast.textBox.width > width) {
+                    width = toast.textBox.width;
+                }
+                if (?toast.title) {
+                    height += this.TITLE_GAP;
+                }
+                toast.textTop = height;
+                height += toast.textBox.height;
+            }
+
+            local boxWidth = this.SHAPE_PADDING * 2.0 + width;
+            local boxHeight = this.SHAPE_PADDING * 2.0 + height;
+            toast.shape = VIDEOHELPER_DrawFilledRoundedRectCentered(null, 0, 0, 0, boxWidth, boxHeight, 0.2);
+            toast.shadow = QUADSHADOWED(boxWidth, boxHeight);
+            toast.boxWidth = boxWidth;
+            toast.boxHeight = boxHeight;
+            toast.contentLeft = -width / 2.0;
+            toast.contentTop = height / 2.0;
+        },
+
+        // Prints a piece of text measured by measure() with its top left corner at x, y
+        printAt = function(drawList, text, box, x, y) {
+            local left = x - box.left;
+            drawList.print(left, left + this.TEXT_WIDTH, y - box.top, 0, text, this.TEXT_HEIGHT, TEXTALIGN_LEFT);
+        },
+
+        postDraw = function(drawList) {
+            local toast = this.current;
+            if (!?toast) {
+                return;
+            }
+            this.setSizes();
+
+            drawList.setupAspectRatioOrthoView();
+            drawList.pushAttributes();
+            drawList.setAttrDepthTest(false);
+            drawList.setAttrDepthWrite(false);
+            drawList.pushMatrix();
+
+            // from screen units (the screen is 1 high) to the game toast's world units
+            local scale = 1.0 / this.SCREEN_HEIGHT;
+            drawList.scale(scale, scale);
+
+            if (!?toast.shape) {
+                this.layout(drawList, toast);
+            }
+            toast.drawn = true;
+
+            local halfScreenWidth = Video.getAspectRatio() * this.SCREEN_HEIGHT / 2.0;
+            local halfScreenHeight = this.SCREEN_HEIGHT / 2.0;
+            drawList.translate(-halfScreenWidth + this.POS_PADDING + toast.boxWidth / 2.0,
+                halfScreenHeight - this.POS_PADDING - toast.boxHeight / 2.0);
+
+            // fades in over the first quarter, out over the last (at most a second each)
+            local fade = toast.ms / 4.0;
+            if (fade > 1000.0) {
+                fade = 1000.0;
+            }
+            local alpha = 1.0;
+            if (toast.timer < fade && toast.fadeIn) {
+                alpha = MATHUTIL_GETINRANGE(toast.timer / fade, 0.0, 1.0);
+            } else if (toast.timer > toast.ms - fade) {
+                alpha = MATHUTIL_GETINRANGE((toast.ms - toast.timer) / fade, 0.0, 1.0);
+            }
+
+            toast.shadow.setShadowAttr(null, 0.5 * alpha);
+            toast.shadow.draw(drawList);
+
+            drawList.setColour("cory_white", alpha);
+            drawList.drawShape(toast.shape);
+
+            drawList.setColour("cory_brown", alpha);
+            if (?toast.title) {
+                FONTHELPER_SetBoldSmallFont(drawList);
+                this.printAt(drawList, toast.title, toast.titleBox, toast.contentLeft, toast.contentTop);
+            }
+            if (?toast.text) {
+                FONTHELPER_SetNormalSmallFont(drawList);
+                this.printAt(drawList, toast.text, toast.textBox, toast.contentLeft, toast.contentTop - toast.textTop);
+            }
+
+            drawList.popMatrix();
+            drawList.popAttributes();
+
+            // the game's other overlays after this one draw in world space
+            drawList.setupWorldView();
+        },
+    };
+}
+
+// Text as a string, or null when there is none
+global TOAST_Text = function(value) {
+    if (!?value) {
+        return null;
+    }
+    if (typeName(value) != "string") {
+        value = "" + value;
+    }
+    if (value == "") {
+        return null;
+    }
+    return value;
+};
+
+// Queues a toast with a bold title above the text, shown for ms milliseconds (optional: 4000). Either the title or the
+// text can be null, not both. Returns false when it is refused: no title or text, or too many waiting.
+// options, optional, a table:
+//   fadeIn = false     starts fully visible instead of fading in (it still fades out)
+//   onShown()          called, as options.onShown(), once the toast's first frame has been on screen. Useful before
+//                      something that freezes the game, such as restarting a level, so the toast is up during it.
+global TOAST_ShowTitled = function(title, text, ms, options) {
+    global TOAST;
+    title = TOAST_Text(title);
+    text = TOAST_Text(text);
+    if ((!?title && !?text) || TOAST.tail - TOAST.head >= TOAST_MAX_QUEUED) {
+        return false;
+    }
+    if (!?ms) {
+        ms = TOAST_DEFAULT_MS;
+    }
+    ms = 1.0 * ms;
+    if (ms < TOAST_MIN_MS) {
+        ms = 1.0 * TOAST_MIN_MS;
+    }
+    local fadeIn = true;
+    if (?options && ?options.fadeIn && !options.fadeIn) {
+        fadeIn = false;
+    }
+    TOAST.queue[TOAST.tail] = { title = title, text = text, ms = ms, timer = 0.0, drawn = false, fadeIn = fadeIn,
+        options = options, shownCalled = false };
+    TOAST.tail += 1;
+    return true;
+};
+
+// Queues a toast with that text, shown for ms milliseconds (optional: 4000). Returns false when it is refused: no text,
+// or too many waiting.
+global TOAST_Show = function(text, ms) {
+    return TOAST_ShowTitled(null, text, ms);
+};
+
+// Removes the toast on screen and the ones waiting
+global TOAST_Clear = function() {
+    global TOAST;
+    TOAST.finish();
+    TOAST.queue = {};
+    TOAST.head = 0;
+    TOAST.tail = 0;
+};
+
+global TOAST_IsShowing = function() {
+    global TOAST;
+    return ?TOAST.current;
+};
+
+// Called by the game each frame (from GAMEUPDATEDATA, see this mod's Main.gm.edit)
+global TOAST_Update = function(msElapsed) {
+    global TOAST;
+    TOAST.update(msElapsed);
+};
+
+global TOAST_PostDraw = function(drawList) {
+    global TOAST;
+    TOAST.postDraw(drawList);
+};
