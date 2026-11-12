@@ -4,7 +4,7 @@
   "version": 2,
   "author": "turecross321",
   "description": "Automatic login when launching game and when logged out of server.",
-  "category": "qol",
+  "category": "online",
   "platforms": ["ps3", "psvita", "ps4", "rpcs3", "openegg"],
   "entities": [],
   "dependencies": ["mod-core", "toast"]
