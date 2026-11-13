@@ -1,16 +1,19 @@
-// SoundShaper server API (the server-api mod), protocol version 1.
+// SoundShaper server API (the server-api mod).
 //
-// Lets mods send JSON to the server and get JSON back, through the game's own signed-in connection. Each request is a
-// level search (Watermelon_Index_Page) with extra query parameters, which a server that knows the API answers; for any
-// other server it is only a search, so nothing on it can be changed. Data too big for one request is sent in chunks.
+// Lets mods post JSON to endpoints of their choosing on the server the game signs in to, through the game's own
+// signed-in connection (so the server knows who is asking from the session). Each post is the game's score record post
+// (Watermelon_Record_Post) with the endpoint as the record's id, which the game URL-encodes into the path:
+//   POST <server>/~identity:<player>/~record:<endpoint, URL-encoded>.post    body: data=<the JSON, URL-encoded>
+// The server decides what each endpoint means. (The engine's own HttpManager can't be used: on the retail Vita it
+// freezes the game.)
 //
 // For mods:
-//   SERVERAPI_Send(modId, channel, data, callback, callbackData)
-//       data: a table (sent as JSON), a string of JSON, or null. Sent when the server is ready; calls come back in order.
-//       callback(callbackData, response, errCode), optional: response is what the server answered (any JSON, as a
-//       table or value), errCode 0 when it worked. Returns false (and never calls back) when the message is refused.
-//   SERVERAPI_OnLogin(handler)    handler.execute() each time the game signs in to a server that has the API
-//   SERVERAPI_IsAvailable()       signed in, and the server has the API
+//   SERVERAPI_Post(endpoint, data, callback, callbackData)
+//       endpoint: text, e.g. "/modlist". data: a table (sent as JSON), a string of JSON, or null. Posts are sent one at
+//       a time, in order, while the game is signed in. callback(callbackData, response, errCode), optional: response
+//       is the server's answer as a table, or null when the game does not hand it on; errCode 0 when it worked.
+//       Returns false (and never calls back) when the post is refused.
+//   SERVERAPI_OnLogin(handler)    handler.execute() each time the game signs in
 //   SERVERAPI_IsOnline()          signed in
 //   SERVERAPI_ErrorText(errCode)  an errCode in words
 //
@@ -18,18 +21,14 @@
 //
 // Mods use it from their own script, which the mod-core mod loads. See this mod's README.md.
 
-global SERVERAPI_PROTOCOL = 1;
 global SERVERAPI_BUCKET = 7301;          // the game's request group for these, unused by the game itself
-global SERVERAPI_CHUNK_SIZE = 1000;      // characters of JSON per request, before URL-encoding
-global SERVERAPI_MAX_QUEUED = 64;        // messages waiting at once
-global SERVERAPI_TIMEOUT_MS = 30000;     // how long one request may take
+global SERVERAPI_MAX_QUEUED = 64;        // posts waiting at once
+global SERVERAPI_TIMEOUT_MS = 30000;     // how long one post may take
 
 // errCode values of the API's own; any other non-zero one is the game's network error
 global SERVERAPI_OK = 0;
-global SERVERAPI_ERROR_UNSUPPORTED = -1001;  // the server does not have the API
-global SERVERAPI_ERROR_SERVER = -1002;       // the server answered, but said it failed (response: its error, if any)
 global SERVERAPI_ERROR_TIMEOUT = -1003;      // no answer in time
-global SERVERAPI_ERROR_SEND = -1004;         // the game would not send the request
+global SERVERAPI_ERROR_SEND = -1004;         // the game would not send it
 global SERVERAPI_ERROR_OFFLINE = -1005;      // signed out while it was being sent
 
 global SERVERAPI;
@@ -37,31 +36,25 @@ if (!?SERVERAPI) {
     SERVERAPI = {
         started = false,
         online = false,
-        available = false,       // the server answered hello
-        unsupported = false,     // the server answered, but not as one with the API
-        checking = false,        // hello sent, no answer yet
 
-        queue = {},              // messages, from head to tail - 1
+        queue = {},              // posts, from head to tail - 1
         head = 0,
         tail = 0,
-        current = null,          // the message being sent
-        waiting = false,         // a request is out
+        current = null,          // the post being sent
         waitedMs = 0,
-        nextTransfer = 0,
 
         loginHandlers = {},
         loginHandlerCount = 0,
 
         statusText = null,       // what the Mods list shows (mod-core's status), as last set
-        unsupportedWhy = null,   // why the API is off for this server
-        lastError = null,        // what went wrong with the last message that failed, if one did
+        lastError = null,        // what went wrong with the last post that failed, if one did
 
         queued = function() {
             return this.tail - this.head;
         },
 
-        push = function(message) {
-            this.queue[this.tail] = message;
+        push = function(post) {
+            this.queue[this.tail] = post;
             this.tail += 1;
         },
 
@@ -69,132 +62,56 @@ if (!?SERVERAPI) {
             if (this.head >= this.tail) {
                 return null;
             }
-            local message = this.queue[this.head];
+            local post = this.queue[this.head];
             this.queue[this.head] = null;
             this.head += 1;
-            return message;
+            return post;
         },
 
-        // One request: the parameters, URL-encoded, with the API's own
-        request = function(params) {
-            params.soundshaper = "1";
-            params.v = "" + SERVERAPI_PROTOCOL;
-            this.waiting = true;
-            this.waitedMs = 0;
-            // Only an explicit false is a refusal (the game never checks what this returns); a lost request times out
-            local sent = Watermelon_Index_Page(SERVERAPI_OnResponse, null, SERVERAPI_BUCKET, Watermelon_GameMonkey2QueryString(params));
-            if (?sent && !sent) {
-                this.waiting = false;
-                return false;
-            }
-            return true;
-        },
-
-        finish = function(message, response, errCode) {
-            if (errCode != SERVERAPI_OK && errCode != SERVERAPI_ERROR_UNSUPPORTED) {
-                this.lastError = SERVERAPI_ErrorText(errCode);
-            } else if (errCode == SERVERAPI_OK) {
+        finish = function(post, response, errCode) {
+            if (errCode == SERVERAPI_OK) {
                 this.lastError = null;
-            }
-            if (?message.callback) {
-                local callback = message.callback;
-                callback(message.callbackData, response, errCode);
-            }
-        },
-
-        failAll = function(errCode) {
-            if (?this.current) {
-                this.finish(this.current, null, errCode);
-                this.current = null;
-            }
-            for (message = this.pop(); ?message; message = this.pop()) {
-                this.finish(message, null, errCode);
-            }
-        },
-
-        // The next request of the current message: the whole of it, or its next chunk
-        sendNext = function() {
-            local message = this.current;
-            local params = {
-                mod = Watermelon_UrlEncode(message.modId),
-                channel = Watermelon_UrlEncode(message.channel),
-            };
-            if (message.parts == 1) {
-                params.data = Watermelon_UrlEncode(message.rest);
             } else {
-                local piece = message.rest;
-                if (message.rest.Length() > SERVERAPI_CHUNK_SIZE) {
-                    piece = message.rest.Left(SERVERAPI_CHUNK_SIZE);
-                }
-                params.transfer = message.transfer;
-                params.part = "" + message.part;
-                params.parts = "" + message.parts;
-                params.data = Watermelon_UrlEncode(piece);
+                this.lastError = SERVERAPI_ErrorText(errCode);
             }
-            if (!this.request(params)) {
-                this.finish(message, null, SERVERAPI_ERROR_SEND);
+            if (?post.callback) {
+                local callback = post.callback;
+                callback(post.callbackData, response, errCode);
+            }
+        },
+
+        // Sends the next post, if one is waiting
+        sendNext = function() {
+            local post = this.pop();
+            if (!?post) {
+                return;
+            }
+            this.current = post;
+            this.waitedMs = 0;
+            // False when the game did not send it (as its own score sync checks); a lost one times out
+            local sent = Watermelon_Record_Post(SERVERAPI_OnResponse, null, SERVERAPI_BUCKET, post.endpoint,
+                { data = Watermelon_UrlEncode(post.json) });
+            if (?sent && !sent) {
                 this.current = null;
+                this.finish(post, null, SERVERAPI_ERROR_SEND);
             }
         },
 
         onResponse = function(results, errCode) {
-            if (!this.waiting) {
+            local post = this.current;
+            if (!?post) {
                 return; // answered after it timed out
             }
-            this.waiting = false;
-
-            local answer = null;
-            if (errCode == 0 && ?results && typeName(results) == "table" && ?results.soundshaper) {
-                answer = results.soundshaper;
-            }
-
-            if (this.checking) {
-                this.checking = false;
-                if (?answer && typeName(answer) == "table" && ?answer.ok && answer.ok) {
-                    this.available = true;
-                    this.runLoginHandlers();
-                } else {
-                    this.unsupported = true;
-                    if (errCode != 0) {
-                        this.unsupportedWhy = "Could not reach the server (" + SERVERAPI_ErrorText(errCode) + ")";
-                    } else {
-                        this.unsupportedWhy = "This server does not support it";
-                    }
-                    this.failAll(SERVERAPI_ERROR_UNSUPPORTED);
-                }
-                return;
-            }
-
-            local message = this.current;
-            if (!?message) {
-                return;
-            }
-            local ok = ?answer && typeName(answer) == "table" && ?answer.ok && answer.ok;
-            if (!ok) {
-                this.current = null;
-                if (errCode != 0) {
-                    this.finish(message, null, errCode);
-                } else {
-                    local error = null;
-                    if (?answer && typeName(answer) == "table" && ?answer.error) {
-                        error = answer.error;
-                    }
-                    this.finish(message, error, SERVERAPI_ERROR_SERVER);
-                }
-                return;
-            }
-            if (message.part + 1 < message.parts) {
-                // that chunk is in: on to the next
-                message.part += 1;
-                message.rest = message.rest.RightAt(SERVERAPI_CHUNK_SIZE);
-                return;
-            }
             this.current = null;
-            local response = null;
-            if (?answer.response) {
-                response = answer.response;
+            if (errCode != 0) {
+                this.finish(post, null, errCode);
+                return;
             }
-            this.finish(message, response, SERVERAPI_OK);
+            local response = null;
+            if (?results) {
+                response = results;
+            }
+            this.finish(post, response, SERVERAPI_OK);
         },
 
         runLoginHandlers = function() {
@@ -212,24 +129,16 @@ if (!?SERVERAPI) {
         refreshStatus = function() {
             local text = "Not signed in";
             if (this.online) {
-                if (this.checking) {
-                    text = "Signed in, checking the server...";
-                } else if (this.unsupported) {
-                    text = this.unsupportedWhy;
-                } else if (this.available) {
-                    text = "Connected";
-                    local waiting = this.queued();
-                    if (?this.current) {
-                        waiting += 1;
-                    }
-                    if (waiting > 0) {
-                        text = text + ", sending (" + waiting + " waiting)";
-                    }
-                    if (?this.lastError) {
-                        text = text + ". Last message failed: " + this.lastError;
-                    }
-                } else {
-                    text = "Signed in";
+                text = "Signed in";
+                local waiting = this.queued();
+                if (?this.current) {
+                    waiting += 1;
+                }
+                if (waiting > 0) {
+                    text = text + ", sending (" + waiting + " waiting)";
+                }
+                if (?this.lastError) {
+                    text = text + ". Last post failed: " + this.lastError;
                 }
             }
             if (!?this.statusText || text != this.statusText) {
@@ -242,59 +151,33 @@ if (!?SERVERAPI) {
             local online = OnlineCoordinator_IsOnline();
             if (!online) {
                 if (this.online) {
-                    // signed out: whatever was being sent is lost; the rest waits for the next sign-in
+                    // signed out: the post being sent is lost; the rest waits for the next sign-in
                     this.online = false;
-                    this.available = false;
-                    this.unsupported = false;
-                    this.unsupportedWhy = null;
                     this.lastError = null;
-                    this.checking = false;
-                    this.waiting = false;
                     if (?this.current) {
-                        this.finish(this.current, null, SERVERAPI_ERROR_OFFLINE);
+                        local post = this.current;
                         this.current = null;
+                        Watermelon_Purge(SERVERAPI_BUCKET);
+                        this.finish(post, null, SERVERAPI_ERROR_OFFLINE);
                     }
                 }
                 return;
             }
             if (!this.online) {
-                // just signed in: ask whether this server has the API
                 this.online = true;
-                this.checking = true;
-                if (!this.request({ mod = "server-api", channel = "hello" })) {
-                    this.checking = false;
-                    this.unsupported = true;
-                    this.unsupportedWhy = "The game would not send the request";
-                    this.failAll(SERVERAPI_ERROR_SEND);
-                }
-                return;
-            }
-            if (this.waiting) {
-                this.waitedMs += msElapsed;
-                if (this.waitedMs > SERVERAPI_TIMEOUT_MS) {
-                    this.waiting = false;
-                    Watermelon_Purge(SERVERAPI_BUCKET);
-                    if (this.checking) {
-                        this.checking = false;
-                        this.unsupported = true;
-                        this.unsupportedWhy = "The server did not answer";
-                        this.failAll(SERVERAPI_ERROR_TIMEOUT);
-                    } else if (?this.current) {
-                        this.finish(this.current, null, SERVERAPI_ERROR_TIMEOUT);
-                        this.current = null;
-                    }
-                }
-                return;
-            }
-            if (!this.available) {
-                return;
-            }
-            if (!?this.current) {
-                this.current = this.pop();
+                this.runLoginHandlers();
             }
             if (?this.current) {
-                this.sendNext();
+                this.waitedMs += msElapsed;
+                if (this.waitedMs > SERVERAPI_TIMEOUT_MS) {
+                    local post = this.current;
+                    this.current = null;
+                    Watermelon_Purge(SERVERAPI_BUCKET);
+                    this.finish(post, null, SERVERAPI_ERROR_TIMEOUT);
+                }
+                return;
             }
+            this.sendNext();
         },
     };
 }
@@ -302,31 +185,26 @@ if (!?SERVERAPI) {
 // An errCode in words, for statuses and logs
 global SERVERAPI_ErrorText = function(errCode) {
     if (errCode == SERVERAPI_OK) { return "ok"; }
-    if (errCode == SERVERAPI_ERROR_UNSUPPORTED) { return "the server does not support it"; }
-    if (errCode == SERVERAPI_ERROR_SERVER) { return "the server said it failed"; }
     if (errCode == SERVERAPI_ERROR_TIMEOUT) { return "no answer in time"; }
     if (errCode == SERVERAPI_ERROR_SEND) { return "the game would not send it"; }
     if (errCode == SERVERAPI_ERROR_OFFLINE) { return "signed out"; }
     return "network error " + errCode;
 };
 
-// The game calls this with the server's answer to each request
+// The game calls this with the server's answer to each post
 global SERVERAPI_OnResponse = function(callbackData, results, errCode) {
     global SERVERAPI;
     SERVERAPI.onResponse(results, errCode);
 };
 
-global SERVERAPI_Send = function(modId, channel, data, callback, callbackData) {
+global SERVERAPI_Post = function(endpoint, data, callback, callbackData) {
     global SERVERAPI;
-    if (!?modId || !?channel || typeName(modId) != "string" || typeName(channel) != "string") {
-        GameSystem.trace("SERVERAPI_Send: a mod id and a channel, as text, are needed");
+    if (!?endpoint || typeName(endpoint) != "string" || endpoint == "") {
+        GameSystem.trace("SERVERAPI_Post: an endpoint, as text, is needed");
         return false;
     }
-    if (SERVERAPI.unsupported) {
-        return false; // this server does not have the API: no use queuing for it
-    }
     if (SERVERAPI.queued() >= SERVERAPI_MAX_QUEUED) {
-        GameSystem.trace("SERVERAPI_Send: too many messages waiting; dropped one from ", modId);
+        GameSystem.trace("SERVERAPI_Post: too many posts waiting; dropped one to ", endpoint);
         return false;
     }
 
@@ -341,19 +219,9 @@ global SERVERAPI_Send = function(modId, channel, data, callback, callbackData) {
         }
     }
 
-    local length = json.Length();
-    local parts = 1;
-    if (length > SERVERAPI_CHUNK_SIZE) {
-        parts = (length + SERVERAPI_CHUNK_SIZE - 1) / SERVERAPI_CHUNK_SIZE;
-    }
-    SERVERAPI.nextTransfer += 1;
     SERVERAPI.push({
-        modId = modId,
-        channel = channel,
-        rest = json,              // what is still to be sent
-        parts = parts,
-        part = 0,
-        transfer = "" + SYSTEM_getUNIXTimestamp() + "-" + SERVERAPI.nextTransfer,
+        endpoint = endpoint,
+        json = json,
         callback = callback,
         callbackData = callbackData,
     });
@@ -368,15 +236,10 @@ global SERVERAPI_OnLogin = function(handler) {
     }
     SERVERAPI.loginHandlers[SERVERAPI.loginHandlerCount] = handler;
     SERVERAPI.loginHandlerCount += 1;
-    if (SERVERAPI.available) {
+    if (SERVERAPI.online) {
         handler.execute(); // already signed in: it has not missed it
     }
     return true;
-};
-
-global SERVERAPI_IsAvailable = function() {
-    global SERVERAPI;
-    return SERVERAPI.available;
 };
 
 global SERVERAPI_IsOnline = function() {

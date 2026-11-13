@@ -1,0 +1,64 @@
+// A process of http-test's (see SoundShaper/Mods/http-test.gm), in a script of its own at the path its name gives
+// ("_" for "/"), as the engine finds processes by it.
+
+global SoundShaper_HttpTestKeyboard = function(p) {
+    return table(
+        Process = p,
+        opened = false,
+
+        constructor = function() {
+        },
+
+        init = function() {
+            return true;
+        },
+
+        update = function(msElapsed) {
+            global HTTPTEST;
+            if (this.opened) {
+                return;
+            }
+            this.opened = true;
+            local input = GameSystem.runProcess("Platformer/GenericTextInputProcessIME");
+            if (!?input) {
+                HTTPTEST_Status("Could not start the text input process");
+                TOAST_ShowTitled("HTTP test", "Couldn't start the keyboard");
+                HTTPTEST_InputDone(null);
+            } else {
+                HTTPTEST.input = input;
+                HTTPTEST_Status("Opening the keyboard");
+                input.configure({
+                    text = HTTPTEST.path,
+                    finish = function() {
+                        HTTPTEST_Status("Keyboard finished");
+                        HTTPTEST_InputDone(this.text);
+                    },
+                    cancel = function() {
+                        HTTPTEST_Status("Keyboard cancelled");
+                        HTTPTEST_InputDone(null);
+                    },
+                }, "");
+                // The game's own update, without its STRINGHELPER_FormatLevelName: the text as it was typed
+                input.update = function(msElapsed) {
+                    if (Input.getIMEStatus() > 1) {
+                        local status = Input.getIMEResults();
+                        if (status == 0) {
+                            this.dataObject.text = Input.getStringIME();
+                            this.dataObject.finish();
+                        } else if (this.dataObject.cancel) {
+                            this.dataObject.cancel();
+                        }
+                        this.Process.terminate();
+                    }
+                };
+            }
+            this.Process.terminate();
+        },
+
+        onKeyPress = function(kc) {
+        },
+
+        onKeyRelease = function(kc) {
+        }
+    );
+};
