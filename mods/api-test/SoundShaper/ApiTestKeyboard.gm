@@ -1,7 +1,7 @@
-// A process of http-test's (see SoundShaper/Mods/http-test.gm), in a script of its own at the path its name gives
+// A process of api-test's (see SoundShaper/Mods/api-test.gm), in a script of its own at the path its name gives
 // ("_" for "/"), as the engine finds processes by it.
 
-global SoundShaper_HttpTestKeyboard = function(p) {
+global SoundShaper_ApiTestKeyboard = function(p) {
     return table(
         Process = p,
         opened = false,
@@ -14,28 +14,28 @@ global SoundShaper_HttpTestKeyboard = function(p) {
         },
 
         update = function(msElapsed) {
-            global HTTPTEST;
+            global APITEST;
             if (this.opened) {
                 return;
             }
             this.opened = true;
             local input = GameSystem.runProcess("Platformer/GenericTextInputProcessIME");
             if (!?input) {
-                HTTPTEST_Status("Could not start the text input process");
-                TOAST_ShowTitled("HTTP test", "Couldn't start the keyboard");
-                HTTPTEST_InputDone(null);
+                APITEST_Status("Could not start the text input process");
+                TOAST_ShowTitled("API test", "Couldn't start the keyboard");
+                APITEST_InputDone(null);
             } else {
-                HTTPTEST.input = input;
-                HTTPTEST_Status("Opening the keyboard");
+                APITEST.input = input;
+                APITEST_Status("Opening the keyboard");
                 input.configure({
-                    text = HTTPTEST.path,
+                    text = APITEST.path,
                     finish = function() {
-                        HTTPTEST_Status("Keyboard finished");
-                        HTTPTEST_InputDone(this.text);
+                        APITEST_Status("Keyboard finished");
+                        APITEST_InputDone(this.text);
                     },
                     cancel = function() {
-                        HTTPTEST_Status("Keyboard cancelled");
-                        HTTPTEST_InputDone(null);
+                        APITEST_Status("Keyboard cancelled");
+                        APITEST_InputDone(null);
                     },
                 }, "");
                 // The game's own update, without its STRINGHELPER_FormatLevelName: the text as it was typed
