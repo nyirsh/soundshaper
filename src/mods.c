@@ -174,12 +174,23 @@ static int parse_info(json_cursor *c, mod_info *m)
                 if (!r) why = "is not text";
             }
         } else if (strcmp(key, "repositoryUrl") == 0) {
-            /* Not needed: text, or null */
+            /* Not needed: an http or https URL, or null, as the server takes it (trimmed; empty is none) */
             if (json_peek(c) == 'n') {
                 if (json_skip_value(c) < 0) return -1;
             } else {
-                if ((r = string_field(c, m->repository_url, sizeof(m->repository_url))) < 0) return -1;
+                char url[MOD_URL_LEN * 2];
+                if ((r = string_field(c, url, sizeof(url))) < 0) return -1;
                 if (!r) why = "is not text";
+                else {
+                    const char *start = url;
+                    size_t n = strlen(url);
+                    while (*start == ' ' || *start == '\t' || *start == '\n' || *start == '\r') { start++; n--; }
+                    while (n && (start[n - 1] == ' ' || start[n - 1] == '\t' || start[n - 1] == '\n' || start[n - 1] == '\r')) n--;
+                    size_t scheme = strncasecmp(start, "https://", 8) == 0 ? 8 : strncasecmp(start, "http://", 7) == 0 ? 7 : 0;
+                    if (n >= sizeof(m->repository_url)) why = "is longer than 511 bytes";
+                    else if (n && (!scheme || n <= scheme)) why = "has to be an http or https URL";
+                    else snprintf(m->repository_url, sizeof(m->repository_url), "%.*s", (int)n, start);
+                }
             }
         } else if (strcmp(key, "screenshots") == 0) {
             /* Not needed: a list of paths in the mod's folder, or null */

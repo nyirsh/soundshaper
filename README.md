@@ -82,7 +82,7 @@ ux0:data/soundshaper/
 | `dependencies` | no       | A list of the `id`s of mods this one needs (at most 16). Choosing the mod also chooses them, and un-choosing one of them also un-chooses this mod; the app says when it does, and marks a chosen mod another one needs with "needed by …". They are applied before it. A mod whose dependencies are missing or can't be installed, or that needs itself through them, is listed in red and can't be chosen; if one of them fails while installing, this mod is skipped too. |
 | `changelog`    | no       | Text: what this version changes (at most 4000 characters, as the server allows). Shown in the mod's details, under its description. |
 | `screenshots`  | no       | A list of up to 6 paths, from the mod's folder, of PNG, JPEG or WebP images (at most 2 MB each, for the server). They are not game files, so they are not installed. The app shows PNG and JPEG ones in the mod's details. Paths that leave the mod's folder make the mod invalid. |
-| `repositoryUrl` | no      | Text: where the mod's source is, such as its Git repository. Shown in the mod's details, and in the `mods.json` the game gets. |
+| `repositoryUrl` | no      | Where the mod's source is, such as its Git repository: an `http` or `https` URL of at most 511 bytes, as the server takes it. Shown in the mod's details, and in the `mods.json` the game gets. |
 
 A mod without a `mod.json`, or with one that is not valid JSON, leaves out a required field, or has a field that is wrong, is still listed, but in red with what is wrong, and can't be chosen.
 
