@@ -1,13 +1,13 @@
 {
   "name": "Server API",
   "id": "server-api",
-  "version": 4,
+  "version": 5,
   "author": "turecross321",
-  "description": "Custom HTTP requests with game server.",
+  "description": "Custom API requests with game server.",
   "category": "library",
   "platforms": ["ps3", "psvita", "ps4", "rpcs3", "openegg"],
   "entities": [],
   "dependencies": ["mod-core"],
-  "changelog": "Use leaderboard endpoints instead of search.",
+  "changelog": "Finishing touches to format.",
   "repositoryUrl": "https://gitlab.com/soundshaper/soundshaper"
 }

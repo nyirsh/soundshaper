@@ -1,7 +1,7 @@
-// api-test: SELECT, anywhere, asks for an endpoint (the system keyboard, as the search does, with its 26 characters at
-// most), then posts a score record with that endpoint, as typed, as its id to the server
+// api-test: SELECT, anywhere, asks for an endpoint, then for the JSON to send (the system keyboard, as the search does,
+// with its 26 characters at most), then posts a score record with that endpoint, as typed, as its id to the server
 // (Watermelon_Record_Post: POST <server>/~identity:<player>/~record:<the id, URL-encoded>.post, with
-// data=<JSON> as its body), as server-api does, through the game's own signed-in connection. It shows as toasts what it
+// data=<the JSON> as its body), as server-api does, through the game's own signed-in connection. It shows as toasts what it
 // sends, then the answer: its JSON when the game hands it on, that it worked when it does not, or the error. Each step
 // is in the log, and the mod's status, too.
 
@@ -11,10 +11,14 @@ global APITEST_TIMEOUT_MS = 30000;
 global APITEST;
 if (!?APITEST) {
     APITEST = {
-        path = "/modlist",       // what the keyboard starts with: the last thing entered
+        path = "/modlist",       // what the endpoint's keyboard starts with: the last one entered
+        body = "{}",             // what the body's keyboard starts with: the last one entered
         asking = false,          // the keyboard is open
         input = null,            // its process
-        toSend = null,           // the path entered, to send on the next frame
+        keyboardText = null,     // what the keyboard starts with
+        keyboardDone = null,     // called with what was entered, or null
+        toAskBody = false,       // the path was entered: ask for the body on the next frame
+        toSend = null,           // { path, body } entered, to send on the next frame
         pendingText = null,      // the text entered, while it is toasted
         pendingPath = null,      // the path made from it, while it is toasted
         waiting = null,          // the request that is out: { path, waitedMs }
@@ -52,10 +56,8 @@ global APITEST_Result = function(result) {
     TOAST_ShowTitled("API test", result, 6000);
 };
 
-global APITEST_DATA = "{\"from\":\"api-test\"}";
-
-// Posts a score record with path as its id, and data=<JSON> as its body
-global APITEST_Send = function(path) {
+// Posts a score record with path as its id, and data=<json> as its body
+global APITEST_Send = function(path, json) {
     global APITEST;
     if (!OnlineCoordinator_IsOnline()) {
         APITEST_Result("Not signed in: requests go through the game's connection");
@@ -63,9 +65,9 @@ global APITEST_Send = function(path) {
     }
     APITEST.serial += 1;
     APITEST.waiting = { path = path, waitedMs = 0, serial = APITEST.serial };
-    APITEST_Status("Posting a record to " + path);
+    APITEST_Status("Posting a record to " + path + ": " + json);
     TOAST_ShowTitled("API test", "Posting the record", 2000);
-    local body = { data = Watermelon_UrlEncode(APITEST_DATA) };
+    local body = { data = Watermelon_UrlEncode(json) };
     local sent = Watermelon_Record_Post(APITEST_OnResponse, APITEST.serial, APITEST_BUCKET, path, body);
     if (?sent && !sent) {
         APITEST.waiting = null;
@@ -96,10 +98,34 @@ global APITEST_OnResponse = function(serial, results, errCode) {
 };
 
 // The keyboard is done: text is what was entered, or null when it was cancelled or failed
-global APITEST_InputDone = function(text) {
+global APITEST_KeyboardDone = function(text) {
     global APITEST;
     APITEST.asking = false;
     APITEST.input = null;
+    local done = APITEST.keyboardDone;
+    APITEST.keyboardDone = null;
+    if (?done) {
+        done(text);
+    }
+};
+
+// Opens the system keyboard, starting with text, and calls done(what was entered, or null). It runs in a process of
+// its own (SoundShaper/ApiTestKeyboard.gm), which opens the game's text input
+global APITEST_Ask = function(text, done) {
+    global APITEST;
+    APITEST.asking = true;
+    APITEST.keyboardText = text;
+    APITEST.keyboardDone = done;
+    if (!?GameSystem.runProcess("SoundShaper_ApiTestKeyboard")) {
+        APITEST_Status("Could not start the keyboard's process");
+        TOAST_ShowTitled("API test", "Couldn't start the keyboard");
+        APITEST_KeyboardDone(null);
+    }
+};
+
+// The endpoint was entered (or not)
+global APITEST_PathDone = function(text) {
+    global APITEST;
     if (?text && text != "") {
         APITEST.path = text;
         APITEST.pendingText = text;
@@ -107,7 +133,7 @@ global APITEST_InputDone = function(text) {
             APITEST.pendingPath = APITEST.pendingText;
             APITEST_Status("Path: " + APITEST.pendingPath);
             APITEST_Toasted("Path: " + APITEST.pendingPath, function() {
-                APITEST.toSend = APITEST.pendingPath; // sent on the next frame
+                APITEST.toAskBody = true; // asked on the next frame
             });
         });
     } else {
@@ -115,13 +141,21 @@ global APITEST_InputDone = function(text) {
     }
 };
 
-// The system keyboard, in a process of its own (SoundShaper/ApiTestKeyboard.gm), which opens the game's text input
-global APITEST_OpenKeyboard = function() {
-    if (!?GameSystem.runProcess("SoundShaper_ApiTestKeyboard")) {
-        APITEST_Status("Could not start the keyboard's process");
-        TOAST_ShowTitled("API test", "Couldn't start the keyboard");
-        APITEST_InputDone(null);
+// The body was entered (or not): empty sends {}, cancelled sends nothing
+global APITEST_BodyDone = function(text) {
+    global APITEST;
+    if (!?text) {
+        APITEST_Status("Cancelled. Press SELECT to send a request");
+        return;
     }
+    if (text == "") {
+        text = "{}";
+    }
+    APITEST.body = text;
+    APITEST_Status("Body: " + text);
+    APITEST_Toasted("Body: " + APITEST_Shorten(text, 120), function() {
+        APITEST.toSend = { path = APITEST.pendingPath, body = APITEST.body }; // sent on the next frame
+    });
 };
 
 // SELECT, pressed now, anywhere (not while held with Triangle: SELECT + Triangle is the debug menu). Pressed while
@@ -130,10 +164,15 @@ global APITEST_OpenKeyboard = function() {
 GAMEUPDATEDATA.registerAction({
     update = function(msElapsed) {
         global APITEST;
+        if (APITEST.toAskBody) {
+            APITEST.toAskBody = false;
+            APITEST_Status("Asking for the body to send");
+            APITEST_Ask(APITEST.body, APITEST_BodyDone);
+        }
         if (?APITEST.toSend) {
-            local path = APITEST.toSend;
+            local request = APITEST.toSend;
             APITEST.toSend = null;
-            APITEST_Send(path);
+            APITEST_Send(request.path, request.body);
         }
         if (?APITEST.waiting) {
             APITEST.waiting.waitedMs += msElapsed;
@@ -153,12 +192,12 @@ GAMEUPDATEDATA.registerAction({
         if (APITEST.asking) {
             APITEST.asking = false;
             APITEST.input = null;
+            APITEST.keyboardDone = null;
             APITEST_Status("Gave up on the keyboard. Press SELECT to try again");
             return false;
         }
-        APITEST_Status("SELECT pressed, opening the keyboard");
-        APITEST.asking = true;
-        APITEST_OpenKeyboard();
+        APITEST_Status("SELECT pressed, asking for the endpoint");
+        APITEST_Ask(APITEST.path, APITEST_PathDone);
         return false; // never done
     }
 });

@@ -2,8 +2,9 @@
 //
 // Lets mods post JSON to endpoints of their choosing on the server the game signs in to, through the game's own
 // signed-in connection (so the server knows who is asking from the session). Each post is the game's score record post
-// (Watermelon_Record_Post) with the endpoint as the record's id, which the game URL-encodes into the path:
-//   POST <server>/~identity:<player>/~record:<endpoint, URL-encoded>.post    body: data=<the JSON, URL-encoded>
+// (Watermelon_Record_Post) with "custom:<endpoint>" as the record's id, which the game URL-encodes into the path:
+//   POST <server>/~identity:<player>/~record:%2F~level:custom:<endpoint, URL-encoded>.post
+//   body: data=<the JSON, URL-encoded>
 // The server decides what each endpoint means. (The engine's own HttpManager can't be used: on the retail Vita it
 // freezes the game.)
 //
@@ -89,7 +90,7 @@ if (!?SERVERAPI) {
             this.current = post;
             this.waitedMs = 0;
             // False when the game did not send it (as its own score sync checks); a lost one times out
-            local sent = Watermelon_Record_Post(SERVERAPI_OnResponse, null, SERVERAPI_BUCKET, post.endpoint,
+            local sent = Watermelon_Record_Post(SERVERAPI_OnResponse, null, SERVERAPI_BUCKET, "custom:" + post.endpoint,
                 { data = Watermelon_UrlEncode(post.json) });
             if (?sent && !sent) {
                 this.current = null;
@@ -247,7 +248,7 @@ global SERVERAPI_IsOnline = function() {
     return SERVERAPI.online;
 };
 
-// Called once the game is set up (after InitGame): starts watching for sign-ins
+// Starts watching for sign-ins. Called below, as mod-core loads this script once the game is set up (after InitGame)
 global SERVERAPI_Start = function() {
     global SERVERAPI;
     if (SERVERAPI.started) {
@@ -264,3 +265,5 @@ global SERVERAPI_Start = function() {
         }
     });
 };
+
+SERVERAPI_Start();

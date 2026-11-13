@@ -23,19 +23,19 @@ global SoundShaper_ApiTestKeyboard = function(p) {
             if (!?input) {
                 APITEST_Status("Could not start the text input process");
                 TOAST_ShowTitled("API test", "Couldn't start the keyboard");
-                APITEST_InputDone(null);
+                APITEST_KeyboardDone(null);
             } else {
                 APITEST.input = input;
                 APITEST_Status("Opening the keyboard");
                 input.configure({
-                    text = APITEST.path,
+                    text = APITEST.keyboardText,
                     finish = function() {
                         APITEST_Status("Keyboard finished");
-                        APITEST_InputDone(this.text);
+                        APITEST_KeyboardDone(this.text);
                     },
                     cancel = function() {
                         APITEST_Status("Keyboard cancelled");
-                        APITEST_InputDone(null);
+                        APITEST_KeyboardDone(null);
                     },
                 }, "");
                 // The game's own update, without its STRINGHELPER_FormatLevelName: the text as it was typed
