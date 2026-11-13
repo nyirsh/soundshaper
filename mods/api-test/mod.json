@@ -1,9 +1,9 @@
 {
   "name": "API test",
   "id": "api-test",
-  "version": 2,
+  "version": 1,
   "author": "turecross321",
-  "description": "Lets you send HTTP requests to custom endpoints with JSON data.",
+  "description": "Lets you send HTTP requests to custom endpoints with JSON data. Press SELECT anywhere, type an endpoint (e.g. /modlist) and confirm: the answer shows up as a toast.",
   "category": "debug",
   "platforms": ["ps3", "psvita", "ps4", "rpcs3", "openegg"],
   "entities": [],
