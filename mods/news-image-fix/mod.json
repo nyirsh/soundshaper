@@ -7,6 +7,6 @@
   "category": "online",
   "platforms": ["psvita"],
   "entities": [],
-  "changelog": "Version 2: Added repository url",
+  "changelog": "Added repository url",
   "repositoryUrl": "https://gitlab.com/soundshaper/soundshaper"
 }

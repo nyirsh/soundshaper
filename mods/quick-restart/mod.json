@@ -8,6 +8,6 @@
   "platforms": ["ps3", "psvita", "ps4", "rpcs3", "openegg"],
   "entities": [],
   "dependencies": ["toast"],
-  "changelog": "Version 3: Added repository url",
+  "changelog": "Added repository url",
   "repositoryUrl": "https://gitlab.com/soundshaper/soundshaper"
 }

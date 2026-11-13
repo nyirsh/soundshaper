@@ -7,6 +7,6 @@
   "category": "library",
   "platforms": ["ps3", "psvita", "ps4", "rpcs3", "openegg"],
   "entities": [],
-  "changelog": "Version 2: Added repository url and readme",
+  "changelog": "Added repository url and readme",
   "repositoryUrl": "https://gitlab.com/soundshaper/soundshaper"
 }
