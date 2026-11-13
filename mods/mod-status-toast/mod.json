@@ -1,13 +1,14 @@
 {
   "name": "Mod status toast",
   "id": "mod-status-toast",
-  "version": 2,
+  "version": 4,
   "author": "turecross321",
   "description": "Shows information about your installed mods on launch.",
   "category": "qol",
   "platforms": ["ps3", "psvita", "ps4", "rpcs3", "openegg"],
   "entities": [],
   "dependencies": ["mod-core", "toast"],
-  "changelog": "Added repository url",
+  "screenshots": ["screenshots/1.png"],
+  "changelog": "Added screenshot",
   "repositoryUrl": "https://gitlab.com/soundshaper/soundshaper"
 }
