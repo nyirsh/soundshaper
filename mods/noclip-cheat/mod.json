@@ -1,11 +1,12 @@
 {
   "name": "No-clip cheat (R1 + Triangle + Circle)",
   "id": "noclip-cheat",
-  "version": 1,
+  "version": 2,
   "author": "butlertron9000",
   "description": "Turns on the developer cheat in the retail game: hold R1 + Triangle + Circle to pass through everything and steer freely; let go to play on. The game marks levels played with it as cheated, so their results are not posted. Changes one line of Platformer/Player.gm.",
   "category": "cheat",
   "platforms": ["ps3", "psvita", "ps4", "rpcs3", "openegg"],
   "entities": [],
+  "changelog": "Version 2: Added repository url",
   "repositoryUrl": "https://gitlab.com/soundshaper/soundshaper"
 }

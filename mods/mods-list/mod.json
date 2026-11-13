@@ -1,12 +1,13 @@
 {
   "name": "Mods list",
   "id": "mods-list",
-  "version": 3,
+  "version": 4,
   "author": "turecross321",
   "description": "Lists all installed mods in the settings menu.",
   "category": "qol",
   "platforms": ["ps3", "psvita", "ps4", "rpcs3", "openegg"],
   "entities": [],
   "dependencies": ["mod-core"],
+  "changelog": "Version 4: Added repository url",
   "repositoryUrl": "https://gitlab.com/soundshaper/soundshaper"
 }

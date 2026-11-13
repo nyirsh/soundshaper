@@ -1,11 +1,12 @@
 {
   "name": "Car DLC album",
   "id": "dlc-car-album",
-  "version": 1,
+  "version": 2,
   "author": "NoxyMe",
   "description": "Brings back the car DLC album the game leaves commented out (\"DLC\"), playable: \"The Trials\", then \"Car\", which finishing the first unlocks. Only its two tracks whose levels shipped whole: its preview track (whose level never shipped where the game looks, and which crashed), a \"coming soon\" one and a playtest one are left out. Changes Platformer/recordList.gm.",
   "category": "unused_content",
   "platforms": ["ps3", "psvita", "ps4", "rpcs3", "openegg"],
   "entities": [],
+  "changelog": "Version 2: Added repository url",
   "repositoryUrl": "https://gitlab.com/soundshaper/soundshaper"
 }

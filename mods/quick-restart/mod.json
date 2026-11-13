@@ -1,12 +1,13 @@
 {
   "name": "Quick restart",
   "id": "quick-restart",
-  "version": 2,
+  "version": 3,
   "author": "turecross321",
   "description": "Press circle to immediately restart the current level.",
   "category": "qol",
   "platforms": ["ps3", "psvita", "ps4", "rpcs3", "openegg"],
   "entities": [],
   "dependencies": ["toast"],
+  "changelog": "Version 3: Added repository url",
   "repositoryUrl": "https://gitlab.com/soundshaper/soundshaper"
 }

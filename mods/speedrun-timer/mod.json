@@ -1,11 +1,12 @@
 {
   "name": "Speedrun timer",
   "id": "speedrun-timer",
-  "version": 2,
+  "version": 3,
   "author": "nyirsh",
   "description": "Shows a running timer at the top right while you play a level: the time since you spawned, as the pause menu shows it. Not shown in the editor or while a level loads. Changes Platformer/Main.gm.",
   "category": "qol",
   "platforms": ["ps3", "psvita", "ps4", "rpcs3", "openegg"],
   "entities": [],
+  "changelog": "Version 3: Added repository url",
   "repositoryUrl": "https://gitlab.com/soundshaper/soundshaper"
 }
