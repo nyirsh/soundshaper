@@ -1,0 +1,11 @@
+{
+  "name": "Sign-in cancel",
+  "id": "sign-in-cancel",
+  "version": 1,
+  "author": "turecross321",
+  "description": "Adds a Cancel button to the \"Signing in. Please wait...\" popup, so you don't have to wait for it to finish or fail.",
+  "category": "qol",
+  "platforms": ["ps3", "psvita", "ps4", "rpcs3", "openegg"],
+  "entities": [],
+  "repositoryUrl": "https://gitlab.com/soundshaper/soundshaper"
+}

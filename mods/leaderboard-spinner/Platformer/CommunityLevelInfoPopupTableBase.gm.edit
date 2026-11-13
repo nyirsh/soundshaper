@@ -1,0 +1,30 @@
+# A spinner in the level info popup's leaderboard while it loads (the first page, and each page after it), where the
+# game left an empty "print loading?" branch
+
+@@ find any-indent
+} else if (this.leaderboardData.loading) {
+    // print loading?
+} else {
+@@ replace
+} else if (this.leaderboardData.loading) {
+    // leaderboard-spinner: a ring of dots going round, the bright one in front and the rest fading behind it
+    if (!?this.spinnerDotShape) {
+        this.spinnerDotShape = VIDEOHELPER_DrawFilledRoundedRectCentered(null, 0, 0, 0, SW * 0.7, SW * 0.7, 0.5);
+    }
+    local spinnerDots = 8;
+    local spinnerStep = MATH_INT(GameSystem.getCurrentTick() / 5) % spinnerDots; // a dot further every 5 frames
+    drawList.pushMatrix();
+    drawList.translate(this.RIGHT_PANEL_HALF_WIDTH / 2.0, (this.LEADERBOARD_FIRST_NAME_POSY + this.LEADERBOARD_USER_NAME_POSY) / 2.0);
+    for (i = 0; i < spinnerDots; i += 1) {
+        // clockwise from the top
+        local spinnerAngle = TWOPI / 4.0 - TWOPI * MATH_REAL(i) / MATH_REAL(spinnerDots);
+        local spinnerBehind = (spinnerStep - i + spinnerDots) % spinnerDots;
+        drawList.pushMatrix();
+        drawList.translate(MATH_COS(spinnerAngle) * SW * 2.0, MATH_SIN(spinnerAngle) * SW * 2.0);
+        drawList.setColour("cory_white", 1.0 - MATH_REAL(spinnerBehind) / MATH_REAL(spinnerDots));
+        drawList.drawShape(this.spinnerDotShape);
+        drawList.popMatrix();
+    }
+    drawList.popMatrix();
+} else {
+@@ end

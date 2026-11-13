@@ -1,0 +1,11 @@
+{
+  "name": "Button spinners",
+  "id": "button-spinners",
+  "version": 1,
+  "author": "turecross321",
+  "description": "In a community level's info popup, the Play, Download and Follow buttons show a spinning loading animation instead of their icon while they wait on the server.",
+  "category": "qol",
+  "platforms": ["ps3", "psvita", "ps4", "rpcs3", "openegg"],
+  "entities": [],
+  "repositoryUrl": "https://gitlab.com/soundshaper/soundshaper"
+}

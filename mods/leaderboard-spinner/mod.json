@@ -1,0 +1,11 @@
+{
+  "name": "Leaderboard spinner",
+  "id": "leaderboard-spinner",
+  "version": 1,
+  "author": "turecross321",
+  "description": "Shows a spinning loading animation in a level's leaderboard while it loads, instead of an empty panel.",
+  "category": "qol",
+  "platforms": ["ps3", "psvita", "ps4", "rpcs3", "openegg"],
+  "entities": [],
+  "repositoryUrl": "https://gitlab.com/soundshaper/soundshaper"
+}

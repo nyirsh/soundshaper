@@ -1,0 +1,77 @@
+# Spinners on the level info popup's buttons while they wait on the server: Play (downloading the level), Download, and
+# Follow (checking whether you follow the author, following, unfollowing). The game disables each of them while its
+# request is out and enables it again in the request's callback; while one of them is disabled, it shows a spinner
+# instead of its icon.
+
+@@ before
+GameMonkeyScript.loadScript("Platformer/QuadShadowed.gm");
+@@ insert
+// button-spinners: a ring of dots going round, the bright one in front and the rest fading behind it, centred on where
+// the drawList is, radius from the centre to the dots
+global BUTTONSPINNER_Draw = function(drawList, radius, colourName) {
+    global BUTTONSPINNER_dotShape;
+    if (!?BUTTONSPINNER_dotShape) {
+        BUTTONSPINNER_dotShape = VIDEOHELPER_DrawFilledRoundedRectCentered(null, 0, 0, 0, 1.0, 1.0, 0.5);
+    }
+    local dots = 8;
+    local step = MATH_INT(GameSystem.getCurrentTick() / 5) % dots; // a dot further every 5 frames
+    for (i = 0; i < dots; i += 1) {
+        // clockwise from the top
+        local angle = TWOPI / 4.0 - TWOPI * MATH_REAL(i) / MATH_REAL(dots);
+        local behind = (step - i + dots) % dots;
+        drawList.pushMatrix();
+        drawList.translate(MATH_COS(angle) * radius, MATH_SIN(angle) * radius);
+        drawList.scale(radius * 0.4, radius * 0.4);
+        drawList.setColour(colourName, 1.0 - MATH_REAL(behind) / MATH_REAL(dots));
+        drawList.drawShape(BUTTONSPINNER_dotShape);
+        drawList.popMatrix();
+    }
+};
+
+@@ end
+
+@@ after any-indent
+//FONTHELPER_SetBoldSmallFont(drawList);
+@@ insert
+// button-spinners: a spinner instead of the icon while it waits on the server
+if (?this.spinWhenDisabled && this.spinWhenDisabled && this.isDisabled() && OnlineCoordinator_IsOnline()) {
+    local spinnerColour = GAME_GetSelectedTextColourName();
+    if (?this.textureColour) {
+        spinnerColour = this.textureColour;
+    }
+    BUTTONSPINNER_Draw(drawList, this.parent.BUTTON_IMAGE_SIZE * 0.3, spinnerColour);
+    texture = null;
+}
+@@ end
+
+@@ after any-indent
+//FONTHELPER_SetNormalSmallFont(drawList);
+@@ insert
+// button-spinners: a spinner instead of the icon while it waits on the server
+if (?this.spinWhenDisabled && this.spinWhenDisabled && this.isDisabled() && OnlineCoordinator_IsOnline()) {
+    local spinnerColour = GAME_GetSelectableTextColourName();
+    if (?this.textureColour) {
+        spinnerColour = this.textureColour;
+    }
+    BUTTONSPINNER_Draw(drawList, this.parent.BUTTON_IMAGE_SIZE * 0.3, spinnerColour);
+    texture = null;
+}
+@@ end
+
+@@ after any-indent
+this.playButton.drawLabel = drawFn;
+@@ insert
+this.playButton.spinWhenDisabled = true; // button-spinners
+@@ end
+
+@@ after any-indent
+this.downloadButton.drawLabel = drawFn;
+@@ insert
+this.downloadButton.spinWhenDisabled = true; // button-spinners
+@@ end
+
+@@ after any-indent
+this.followButton.drawLabel = drawFn;
+@@ insert
+this.followButton.spinWhenDisabled = true; // button-spinners
+@@ end
