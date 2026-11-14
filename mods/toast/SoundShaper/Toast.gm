@@ -24,6 +24,7 @@ global TOAST_DEFAULT_MS = 4000;    // as long as the game's own toast
 global TOAST_MIN_MS = 1000;
 global TOAST_MAX_QUEUED = 16;
 global TOAST_READY_DELAY_MS = 500;  // after the main menu (or a level) has started, before the first toast
+global TOAST_MAX_WORD = 24;         // the longest run of characters without a space a toast shows unbroken (see TOAST_Text)
 
 global TOAST;
 if (!?TOAST) {
@@ -218,7 +219,29 @@ if (!?TOAST) {
     };
 }
 
-// Text as a string, or null when there is none
+// Text with a space put into every run of more than TOAST_MAX_WORD characters without one. The game's print wraps
+// only at spaces, and a word wider than the toast breaks it: JSON, a URL or a route is one such word.
+global TOAST_BreakWords = function(text) {
+    local out = "";
+    local run = 0;
+    local n = text.Length();
+    for (i = 0; i < n; i += 1) {
+        local c = text.Mid(i, 1);
+        if (c == " " || c == "\n") {
+            run = 0;
+        } else {
+            if (run >= TOAST_MAX_WORD) {
+                out = out + " ";
+                run = 0;
+            }
+            run += 1;
+        }
+        out = out + c;
+    }
+    return out;
+};
+
+// Text as a string, with its long words broken (see TOAST_BreakWords), or null when there is none
 global TOAST_Text = function(value) {
     if (!?value) {
         return null;
@@ -229,7 +252,7 @@ global TOAST_Text = function(value) {
     if (value == "") {
         return null;
     }
-    return value;
+    return TOAST_BreakWords(value);
 };
 
 // Queues a toast with a bold title above the text, shown for ms milliseconds (optional: 4000). Either the title or the
