@@ -26,6 +26,10 @@ add_executable(soundshaper
   src/mods.c
   src/json.c
   src/text.c
+  src/sha256.c
+  src/zip.c
+  src/server.c
+  src/http.c
 )
 
 # The version, as mods.json says what made it: 01.20 as 1.20
@@ -40,6 +44,10 @@ target_link_libraries(soundshaper
   SceCtrl_stub
   SceDisplay_stub
   SceGxm_stub
+  SceHttp_stub
+  SceNet_stub
+  SceNetCtl_stub
+  SceSsl_stub
   ScePgf_stub
   ScePvf_stub
   SceSysmodule_stub

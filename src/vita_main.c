@@ -9,7 +9,9 @@
 #include <string.h>
 #include <sys/stat.h>
 
+#include "http.h"
 #include "mods.h"
+#include "server.h"
 #include "text.h"
 
 #define MODS_ROOT "ux0:data/soundshaper"
@@ -110,10 +112,12 @@ static int changed(void)
 }
 
 static void say_in(unsigned color, const char *message);
+static void draw(void);
+static int row_count(void);
 
 static int panel_height(void)
 {
-    return mod_count ? DESC_PANEL : 0;
+    return row_count() ? DESC_PANEL : 0;
 }
 
 /* The bytes of s that fit in max_w pixels in this size, never part of a UTF-8 character: at least one character */
@@ -331,8 +335,28 @@ static void load_mods(int keep_choice)
                      mods[first].title);
         say_in(CHANGED, message);
     }
-    if (selected >= mod_count)
-        selected = mod_count ? mod_count - 1 : 0;
+    if (selected >= row_count())
+        selected = row_count() ? row_count() - 1 : 0;
+}
+
+/* ---- The mods on the server ---- */
+
+static server_mod *online;
+static int online_count, online_loading;
+
+/* The local mod with that id, whether or not it can be installed: or -1 */
+static int local_with_id(const char *id)
+{
+    for (int i = 0; i < mod_count; i++)
+        if (mods[i].id[0] && strcmp(mods[i].id, id) == 0)
+            return i;
+    return -1;
+}
+
+/* Whether the server has a higher version of a mod than the one in the mods folder */
+static int online_newer(const server_mod *s, int local)
+{
+    return local >= 0 && (!mods[local].valid || strtod(s->version, 0) > strtod(mods[local].version, 0));
 }
 
 /* ---- The screen ---- */
@@ -386,6 +410,7 @@ static char task_lines[TASK_LINES][160];
 static unsigned task_colors[TASK_LINES];
 static int task_open, task_state, task_count;
 static char task_status[160];
+static const char *task_title = "Installing mods";
 
 /* A control in the bar: up to two buttons, drawn as the Vita marks them, then what they do */
 typedef enum
@@ -563,7 +588,7 @@ static void draw_header(void)
 
 static void draw_task(void)
 {
-    text_draw(30, 116, TEXT, 23, "Installing mods");
+    text_draw(30, 116, TEXT, 23, task_title);
     draw_card(28, 135, 904, 306, RGBA8(199, 179, 142, 255));
     int first = task_count > TASK_VISIBLE ? task_count - TASK_VISIBLE : 0;
     for (int i = first; i < task_count; i++)
@@ -592,7 +617,10 @@ static void draw_task(void)
 #define SHOT_W 440
 #define SHOT_H 248                  /* 16:9, as the game's screen */
 
-static int details_open, details_mod, details_scroll, details_shot, details_line_count;
+static int details_open, details_scroll, details_shot, details_line_count;
+static int details_mod = -1, details_online = -1; /* which mod it is: in the mods folder, or on the server */
+static mod_info details_info;                     /* what it shows of it */
+static char details_version_note[64];             /* after its version: which version is installed or downloaded, when another */
 static char details_lines[DETAILS_LINES][DESC_LINE_LEN];
 static unsigned details_colors[DETAILS_LINES];
 static vita2d_texture *details_texture;
@@ -623,48 +651,80 @@ static void details_free_texture(void)
     }
 }
 
-/* The screenshot shown loaded: PNG and JPEG, by what the file starts with; WebP and others are said, not shown */
-static void details_load_shot(void)
+/* A screenshot loaded from its bytes: PNG and JPEG, by what they start with; WebP and others are said, not shown */
+static void details_decode(const unsigned char *data, size_t len, const char *name)
 {
-    details_free_texture();
-    details_note[0] = 0;
-    const mod_info *m = &mods[details_mod];
-    if (details_shot >= m->screenshot_count)
-        return;
-    char path[512];
-    snprintf(path, sizeof(path), "%s/%s/%s", MODS_ROOT, m->folder, m->screenshots[details_shot]);
-    unsigned char head[12] = {0};
-    FILE *f = fopen(path, "rb");
-    if (!f)
-    {
-        snprintf(details_note, sizeof(details_note), "Not found: %s", m->screenshots[details_shot]);
-        return;
-    }
-    size_t got = fread(head, 1, sizeof(head), f);
-    fclose(f);
-    if (got >= 8 && memcmp(head, "\x89PNG\r\n\x1a\n", 8) == 0)
-        details_texture = vita2d_load_PNG_file(path);
-    else if (got >= 3 && head[0] == 0xFF && head[1] == 0xD8 && head[2] == 0xFF)
-        details_texture = vita2d_load_JPEG_file(path);
-    else if (got >= 12 && memcmp(head, "RIFF", 4) == 0 && memcmp(head + 8, "WEBP", 4) == 0)
+    if (len >= 8 && memcmp(data, "\x89PNG\r\n\x1a\n", 8) == 0)
+        details_texture = vita2d_load_PNG_buffer(data);
+    else if (len >= 3 && data[0] == 0xFF && data[1] == 0xD8 && data[2] == 0xFF)
+        details_texture = vita2d_load_JPEG_buffer(data, len);
+    else if (len >= 12 && memcmp(data, "RIFF", 4) == 0 && memcmp(data + 8, "WEBP", 4) == 0)
     {
         snprintf(details_note, sizeof(details_note), "WebP images can't be shown here, only on the website.");
         return;
     }
     else
     {
-        snprintf(details_note, sizeof(details_note), "Not a PNG, JPEG or WebP image: %s", m->screenshots[details_shot]);
+        snprintf(details_note, sizeof(details_note), "Not a PNG, JPEG or WebP image: %s", name);
         return;
     }
     if (!details_texture)
-        snprintf(details_note, sizeof(details_note), "Could not be loaded: %s", m->screenshots[details_shot]);
+        snprintf(details_note, sizeof(details_note), "Could not be loaded: %s", name);
 }
 
-static void open_details(int index)
+/* The screenshot shown loaded: from the mod's folder, or from the server */
+static void details_load_shot(void)
 {
-    const mod_info *m = &mods[index];
-    details_open = 1;
-    details_mod = index;
+    details_free_texture();
+    details_note[0] = 0;
+    const mod_info *m = &details_info;
+    if (details_shot >= m->screenshot_count)
+        return;
+    buf data = {0};
+    char name[64];
+    if (details_online >= 0)
+    {
+        char path[256], err[256];
+        int status;
+        snprintf(name, sizeof(name), "screenshot %d", details_shot + 1);
+        snprintf(path, sizeof(path), SERVER_API "/mods/id/%s/screenshots/%d", online[details_online].id, details_shot);
+        snprintf(details_note, sizeof(details_note), "Loading...");
+        draw();
+        details_note[0] = 0;
+        if (http_init(err, sizeof(err)) < 0 || http_get(path, &data, &status, 0, 0, err, sizeof(err)) < 0)
+            snprintf(details_note, sizeof(details_note), "%s", err);
+        else if (status != 200)
+            snprintf(details_note, sizeof(details_note), "The server has no %s (%d).", name, status);
+        else
+            details_decode((const unsigned char *)data.data, data.len, name);
+    }
+    else
+    {
+        char path[512];
+        snprintf(path, sizeof(path), "%s/%s/%s", MODS_ROOT, m->folder, m->screenshots[details_shot]);
+        snprintf(name, sizeof(name), "%.63s", m->screenshots[details_shot]);
+        if (read_file(path, &data) < 0)
+            snprintf(details_note, sizeof(details_note), "Not found: %s", m->screenshots[details_shot]);
+        else
+            details_decode((const unsigned char *)data.data, data.len, m->screenshots[details_shot]);
+    }
+    buf_free(&data);
+}
+
+/* The name of a mod a mod needs: from the mods folder, or the server, else its id */
+static const char *dependency_name(const char *id)
+{
+    int k = mods_find(mods, mod_count, id);
+    if (k >= 0)
+        return mods[k].title;
+    k = server_find(online, online_count, id);
+    return k >= 0 ? online[k].name : id;
+}
+
+/* The details' text, from details_info, and an extra muted line under its description (who uploaded it, say) */
+static void details_fill(const char *extra)
+{
+    const mod_info *m = &details_info;
     details_scroll = details_shot = details_line_count = 0;
     int width = m->screenshot_count ? DETAILS_TEXT_NARROW : DETAILS_TEXT_WIDE;
     if (m->dependency_count)
@@ -672,14 +732,18 @@ static void open_details(int index)
         char needs[DESC_LINE_LEN * 4] = "Needs: ";
         for (int d = 0; d < m->dependency_count; d++)
         {
-            int k = mods_find(mods, mod_count, m->dependencies[d]);
             size_t used = strlen(needs);
-            snprintf(needs + used, sizeof(needs) - used, "%s%s", d ? ", " : "", k >= 0 ? mods[k].title : m->dependencies[d]);
+            snprintf(needs + used, sizeof(needs) - used, "%s%s", d ? ", " : "", dependency_name(m->dependencies[d]));
         }
         details_add(needs, MUTED, width);
         details_add("", TEXT, width);
     }
     details_add(m->description[0] ? m->description : "No description.", m->description[0] ? TEXT : MUTED, width);
+    if (extra && extra[0])
+    {
+        details_add("", TEXT, width);
+        details_add(extra, MUTED, width);
+    }
     if (m->repository_url[0])
     {
         char source[MOD_URL_LEN + 16];
@@ -695,7 +759,72 @@ static void open_details(int index)
         details_add(heading, GOOD, width);
         details_add(m->changelog, TEXT, width);
     }
+    details_open = 1;
     details_load_shot();
+}
+
+static void open_details(int index)
+{
+    details_mod = index;
+    details_online = -1;
+    details_info = mods[index];
+    if (details_info.update)
+        snprintf(details_version_note, sizeof(details_version_note), " (%s installed)", details_info.installed_version);
+    else
+        details_version_note[0] = 0;
+    details_fill(0);
+}
+
+/* A size in bytes, for people */
+static void format_size(long long bytes, char *out, size_t len)
+{
+    if (bytes < 1024)
+        snprintf(out, len, "%lld bytes", bytes);
+    else if (bytes < 1024 * 1024)
+        snprintf(out, len, "%lld KB", (bytes + 512) / 1024);
+    else
+        snprintf(out, len, "%.1f MB", bytes / (1024.0 * 1024.0));
+}
+
+/* A server mod's details: what the list said, and its changelog, which only its versions have */
+static void open_online_details(int index)
+{
+    const server_mod *s = &online[index];
+    details_mod = -1;
+    details_online = index;
+    memset(&details_info, 0, sizeof(details_info));
+    mod_info *m = &details_info;
+    snprintf(m->title, sizeof(m->title), "%s", s->name);
+    snprintf(m->id, sizeof(m->id), "%s", s->mod_id);
+    snprintf(m->version, sizeof(m->version), "%s", s->version);
+    snprintf(m->author, sizeof(m->author), "%s", s->author);
+    snprintf(m->description, sizeof(m->description), "%s", s->description);
+    snprintf(m->category, sizeof(m->category), "%s", s->category);
+    snprintf(m->repository_url, sizeof(m->repository_url), "%s", s->repository_url);
+    memcpy(m->dependencies, s->dependencies, sizeof(m->dependencies));
+    m->dependency_count = s->dependency_count;
+    m->screenshot_count = s->screenshot_count < MOD_MAX_SCREENSHOTS ? s->screenshot_count : MOD_MAX_SCREENSHOTS;
+    m->valid = 1;
+
+    int local = local_with_id(s->mod_id);
+    if (local >= 0 && mods[local].valid && strcmp(mods[local].version, s->version) != 0)
+        snprintf(details_version_note, sizeof(details_version_note), " (you have %s)", mods[local].version);
+    else
+        details_version_note[0] = 0;
+
+    char path[256], err[256];
+    int status;
+    buf answer = {0};
+    snprintf(path, sizeof(path), SERVER_API "/mods/id/%s/versions?count=1", s->id);
+    if (http_init(err, sizeof(err)) == 0 && http_get(path, &answer, &status, 0, 0, err, sizeof(err)) == 0 && status == 200)
+        server_parse_changelog(answer.data, answer.len, m->changelog, sizeof(m->changelog));
+    buf_free(&answer);
+
+    char size[32], extra[200];
+    format_size(s->file_size, size, sizeof(size));
+    snprintf(extra, sizeof(extra), "Uploaded by %s   |   %d download%s   |   %s", s->uploader[0] ? s->uploader : "someone", s->downloads,
+             s->downloads == 1 ? "" : "s", size);
+    details_fill(extra);
 }
 
 static void close_details(void)
@@ -706,13 +835,9 @@ static void close_details(void)
 
 static void draw_details(void)
 {
-    const mod_info *m = &mods[details_mod];
+    const mod_info *m = &details_info;
     text_draw(30, 108, TEXT, 23, m->title);
-    if (m->update)
-        text_drawf(30, 132, GOOD, DESC_SIZE, "By %s   |   Version %s (%s installed)   |   %s", m->author, m->version, m->installed_version,
-                   m->category);
-    else
-        text_drawf(30, 132, GOOD, DESC_SIZE, "By %s   |   Version %s   |   %s", m->author, m->version, m->category);
+    text_drawf(30, 132, GOOD, DESC_SIZE, "By %s   |   Version %s%s   |   %s", m->author, m->version, details_version_note, m->category);
 
     for (int i = details_scroll; i < details_line_count && i < details_scroll + DETAILS_VISIBLE; i++)
         text_draw(30, DETAILS_TOP + 14 + (i - details_scroll) * DESC_LINE_HEIGHT, details_colors[i], DESC_SIZE, details_lines[i]);
@@ -750,6 +875,79 @@ static void draw_details(void)
     if (m->screenshot_count > 1)
         hints[n++] = (hint){GLYPH_L, GLYPH_R, "Screenshots"};
     draw_bar(hints, n);
+}
+
+/* ---- The mods on the server, in the list ---- */
+
+/* The server's mods the mods folder does not have: how many, and which is the nth of them */
+static int extra_count(void)
+{
+    int n = 0;
+    for (int i = 0; i < online_count; i++)
+        n += local_with_id(online[i].mod_id) < 0;
+    return n;
+}
+
+static int extra_at(int nth)
+{
+    for (int i = 0; i < online_count; i++)
+        if (local_with_id(online[i].mod_id) < 0 && nth-- == 0)
+            return i;
+    return -1;
+}
+
+/* The list's rows: the mods folder's mods, then the server's that it does not have */
+static int row_count(void) { return mod_count + extra_count(); }
+
+/* The server mod a row is, or -1 for one of the mods folder's */
+static int row_online(int row) { return row >= mod_count ? extra_at(row - mod_count) : -1; }
+
+/* The server's mod of a mods folder's mod, when the server has a newer version of it, or it can't be installed and the server has it */
+static int row_update(int row)
+{
+    if (row >= mod_count || !mods[row].id[0])
+        return -1;
+    int k = server_find(online, online_count, mods[row].id);
+    return k >= 0 && online_newer(&online[k], row) ? k : -1;
+}
+
+/* A server mod's author, version and description, in the panel under the list, as a local mod's are */
+static void draw_online_panel(const server_mod *s, int top)
+{
+    char lines[DESC_LINES][DESC_LINE_LEN];
+    int first = 0;
+    if (s->dependency_count)
+    {
+        char needs[DESC_LINE_LEN * 2] = "Needs: ";
+        for (int d = 0; d < s->dependency_count; d++)
+        {
+            size_t used = strlen(needs);
+            snprintf(needs + used, sizeof(needs) - used, "%s%s", d ? ", " : "", dependency_name(s->dependencies[d]));
+        }
+        first = wrap_text(needs, DESC_SIZE, DESC_WIDTH, lines, 1);
+    }
+    int n = first + wrap_text(s->description, DESC_SIZE, DESC_WIDTH, lines + first, DESC_LINES - first);
+    text_drawf(30, top + 24, GOOD, DESC_SIZE, "By %s   |   Version %s   |   %s   |   On the server, %d download%s", s->author, s->version,
+               s->category, s->downloads, s->downloads == 1 ? "" : "s");
+    for (int l = 0; l < n; l++)
+        text_draw(30, top + 24 + (l + 1) * DESC_LINE_HEIGHT, l < first ? MUTED : TEXT, DESC_SIZE, lines[l]);
+    if (n == first)
+        text_draw(30, top + 24 + (first + 1) * DESC_LINE_HEIGHT, MUTED, DESC_SIZE, "No description.");
+}
+
+/* How wide the bar's controls are, as draw_bar lays them out */
+static int bar_width(const hint *hints, int count)
+{
+    int x = 28;
+    for (int i = 0; i < count; i++)
+    {
+        if (hints[i].button != GLYPH_NONE)
+            x += glyph_width(hints[i].button);
+        if (hints[i].also != GLYPH_NONE)
+            x += glyph_width(hints[i].also);
+        x += text_width(BAR_SIZE, hints[i].label) + 34;
+    }
+    return x - 34;
 }
 
 static void draw(void)
@@ -791,28 +989,50 @@ static void draw(void)
     }
     else
     {
-        int y = LIST_TOP, rows = visible_rows();
-        if (mod_count == 0)
+        int y = LIST_TOP, rows = visible_rows(), total = row_count();
+        if (total == 0)
         {
             text_draw(30, y, MUTED, 20, "No mods: put each in a folder of its own in " MODS_ROOT "/");
             text_draw(30, y + ROW_HEIGHT, MUTED, 17, "Every mod needs a mod.json: name, id, version, author, description, category, platforms, entities.");
+            if (online_loading)
+                text_draw(30, y + 2 * ROW_HEIGHT, MUTED, 17, "Getting the mods on the server...");
         }
-        for (int i = scroll; i < mod_count && i < scroll + rows; i++, y += ROW_HEIGHT)
+        for (int i = scroll; i < total && i < scroll + rows; i++, y += ROW_HEIGHT)
         {
-            const mod_info *m = &mods[i];
             if (i == selected)
                 vita2d_draw_rectangle(22, y - 20, 916, 26, SELECTION);
+            /* A line between the mods folder's mods and the server's, above the first of the server's */
+            if (i == mod_count && i > scroll && i != selected && i - 1 != selected)
+                vita2d_draw_rectangle(22, y - 21, 916, 1, MUTED);
+            int o = row_online(i);
+            if (o >= 0)
+            {
+                /* One of the server's, not downloaded: its version and size at the right */
+                const server_mod *s = &online[o];
+                text_drawf(30, y, i == selected ? SELECTED_TEXT : MUTED, 20, "[  ] %s", s->name);
+                char size[32], right[96];
+                format_size(s->file_size, size, sizeof(size));
+                snprintf(right, sizeof(right), "on the server: version %s, %s", s->version, size);
+                text_draw(930 - text_width(16, right), y, i == selected ? SELECTED_FOLDER : MUTED, 16, right);
+                continue;
+            }
+            const mod_info *m = &mods[i];
+            int newer = row_update(i);
             unsigned color = i == selected ? SELECTED_TEXT : TEXT;
             text_drawf(30, y, color, 20, "%s %s", m->enabled ? "[x]" : "[  ]", m->title);
             /* A mod without a good mod.json cannot be chosen: what is wrong with it is at the right, in red */
             if (!m->valid)
                 text_draw(930 - text_width(16, m->error), y, BAD, 16, m->error);
-            /* At the right, a chosen mod with an update says so, in ochre; a chosen mod another chosen mod needs says so; any other,
-               its folder when its name is not that already: taupe, or a dimmed beige on the bar */
-            else if (m->enabled && m->update)
+            /* At the right, a chosen mod with an update says so, in ochre, and so does a mod the server has a newer version of; a
+               chosen mod another chosen mod needs says so; any other, its folder when its name is not that already: taupe, or a dimmed
+               beige on the bar */
+            else if ((m->enabled && m->update) || newer >= 0)
             {
                 char right[96];
-                snprintf(right, sizeof(right), "update: version %s to %s", m->installed_version, m->version);
+                if (m->enabled && m->update)
+                    snprintf(right, sizeof(right), "update: version %s to %s", m->installed_version, m->version);
+                else
+                    snprintf(right, sizeof(right), "version %s on the server", online[newer].version);
                 text_draw(930 - text_width(16, right), y, i == selected ? SELECTED_FOLDER : CHANGED, 16, right);
             }
             else
@@ -827,12 +1047,20 @@ static void draw(void)
                     text_draw(930 - text_width(16, right), y, i == selected ? SELECTED_FOLDER : MUTED, 16, right);
             }
         }
+        /* While the server's mods are being got, where they will be */
+        if (online_loading && total && y < BAR_Y - panel_height() - note_count() * NOTE_HEIGHT - 20)
+            text_draw(30, y, MUTED, 17, "Getting the mods on the server...");
         /* The selected mod's author, version and description, above the notes */
-        if (mod_count && selected < mod_count)
+        int notes = note_count();
+        int top = BAR_Y - 6 - (notes ? notes * NOTE_HEIGHT + 8 : 0) - DESC_PANEL;
+        if (total && row_online(selected) >= 0)
+        {
+            vita2d_draw_rectangle(22, top, 916, 1, MUTED);
+            draw_online_panel(&online[row_online(selected)], top);
+        }
+        else if (mod_count && selected < mod_count)
         {
             const mod_info *m = &mods[selected];
-            int notes = note_count();
-            int top = BAR_Y - 6 - (notes ? notes * NOTE_HEIGHT + 8 : 0) - DESC_PANEL;
             vita2d_draw_rectangle(22, top, 916, 1, MUTED);
             if (m->valid)
             {
@@ -880,20 +1108,29 @@ static void draw(void)
         }
 
         /* Install only when the choice differs from what is installed */
-        hint hints[6];
-        int n = 0;
-        if (mod_count)
-        {
+        hint hints[8];
+        int n = 0, online_row = total ? row_online(selected) : -1, update = total ? row_update(selected) : -1;
+        if (total)
             hints[n++] = (hint){GLYPH_DPAD, GLYPH_STICK, "Choose"};
+        if (online_row >= 0)
+            hints[n++] = (hint){GLYPH_CROSS, GLYPH_NONE, "Download"};
+        else if (mod_count && mods[selected].valid)
             hints[n++] = (hint){GLYPH_CROSS, GLYPH_NONE, "Toggle"};
-        }
-        if (mod_count && mods[selected].valid)
+        if (online_row >= 0 || (mod_count && selected < mod_count && mods[selected].valid))
             hints[n++] = (hint){GLYPH_TRIANGLE, GLYPH_NONE, "Details"};
+        if (update >= 0)
+            hints[n++] = (hint){GLYPH_R, GLYPH_NONE, mods[selected].valid ? "Update" : "Download Again"};
         if (title_count > 1)
             hints[n++] = (hint){GLYPH_SQUARE, GLYPH_NONE, "Change Game"};
         hints[n++] = (hint){GLYPH_SELECT, GLYPH_NONE, "Refresh"};
         if (changed())
             hints[n++] = (hint){GLYPH_START, GLYPH_NONE, "Install"};
+        /* When they do not all fit, Choose goes, as the D-pad is plain enough */
+        if (bar_width(hints, n) > 940 && total)
+        {
+            memmove(hints, hints + 1, sizeof(hint) * (size_t)(n - 1));
+            n--;
+        }
         draw_bar(hints, n);
     }
 
@@ -945,6 +1182,238 @@ static void finish(int state, const char *status)
     task_state = state;
     snprintf(task_status, sizeof(task_status), "%s", status);
     draw();
+}
+
+/* ---- Getting mods from the server ---- */
+
+/* Every PS Vita mod the server has, by name, a page at a time, listed under the mods folder's; what went wrong, said in the notes */
+static void load_online(void)
+{
+    online_loading = 1;
+    draw();
+
+    char err[256], why[300] = "";
+    buf answer = {0};
+    server_mod *got = 0;
+    int got_count = 0;
+    if (http_init(err, sizeof(err)) < 0)
+        snprintf(why, sizeof(why), "%s", err);
+    for (int from = 0, pages = 0; !why[0] && from >= 0 && pages < 50; pages++)
+    {
+        char path[256];
+        int status, next = -1;
+        snprintf(path, sizeof(path), SERVER_API "/mods?platform=psvita&orderBy=name&descending=false&count=%d&from=%d", SERVER_PAGE_SIZE,
+                 from);
+        if (http_get(path, &answer, &status, 0, 0, err, sizeof(err)) < 0)
+        {
+            snprintf(why, sizeof(why), "%s", err);
+            break;
+        }
+        if (server_parse_mods(answer.data, answer.len, &got, &got_count, &next, err, sizeof(err)) < 0)
+        {
+            if (status != 200 && server_parse_error(answer.data, answer.len, err, sizeof(err)) < 0)
+                snprintf(err, sizeof(err), "the server answered %d.", status);
+            snprintf(why, sizeof(why), "%s", err);
+            break;
+        }
+        /* Never the same page again */
+        from = next > from ? next : -1;
+    }
+    buf_free(&answer);
+    online_loading = 0;
+
+    /* The server's mods out of the list, as they could not be had; the mods folder's still there */
+    const char *host = strstr(SERVER_URL, "://") ? strstr(SERVER_URL, "://") + 3 : SERVER_URL;
+    if (why[0])
+    {
+        free(got);
+        free(online);
+        online = 0;
+        online_count = 0;
+        char message[400];
+        snprintf(message, sizeof(message), "No mods from %s: %s SELECT tries again.", host, why);
+        say_in(MUTED, message);
+    }
+    else
+    {
+        free(online);
+        online = got;
+        online_count = got_count;
+        int updates = 0, first = -1;
+        for (int i = 0; i < mod_count; i++)
+            if (row_update(i) >= 0 && mods[i].valid)
+            {
+                updates++;
+                if (first < 0)
+                    first = i;
+            }
+        if (updates)
+        {
+            char message[200];
+            if (updates == 1)
+                snprintf(message, sizeof(message), "%s has a newer version on %s: select it and press R to get it.", mods[first].title, host);
+            else
+                snprintf(message, sizeof(message), "%d of your mods have newer versions on %s, such as %s: R on one gets it.", updates, host,
+                         mods[first].title);
+            say_in(CHANGED, message);
+        }
+    }
+    if (selected >= row_count())
+        selected = row_count() ? row_count() - 1 : 0;
+}
+
+/* A download's progress, as a line that replaces itself, said when its percentage changes */
+static void download_progress(void *ctx, long long got, long long total)
+{
+    int *last = ctx;
+    if (total <= 0)
+        return;
+    int percent = (int)(got * 100 / total);
+    if (percent == *last)
+        return;
+    *last = percent;
+    char message[32];
+    snprintf(message, sizeof(message), "Progress: %d%%", percent);
+    say(0, message);
+}
+
+/* One server mod downloaded into the mods folder, said line by line: 0, or -1 when it was not */
+static int download_one(const server_mod *s)
+{
+    char size[32], message[300], path[256], err[512], folder[256];
+    format_size(s->file_size, size, sizeof(size));
+    snprintf(message, sizeof(message), "Downloading %s, version %s (%s)", s->name, s->version, size);
+    say_in(TEXT, message);
+
+    buf zip = {0};
+    int status, last = -1, result = -1;
+    snprintf(path, sizeof(path), SERVER_API "/mods/id/%s/download", s->id);
+    if (http_get(path, &zip, &status, download_progress, &last, err, sizeof(err)) < 0)
+    {
+        snprintf(message, sizeof(message), "Skipped %s: %s", s->name, err);
+    }
+    else if (status != 200)
+    {
+        if (server_parse_error(zip.data, zip.len, err, sizeof(err)) < 0)
+            snprintf(err, sizeof(err), "the server answered %d", status);
+        snprintf(message, sizeof(message), "Skipped %s: %s", s->name, err);
+    }
+    else
+    {
+        server_folder_for(MODS_ROOT, mods, mod_count, s->mod_id, folder, sizeof(folder));
+        if (server_install_zip(MODS_ROOT, folder, zip.data, zip.len, s->file_size, s->sha256, err, sizeof(err)) < 0)
+        {
+            snprintf(message, sizeof(message), "Skipped %s: %s", s->name, err);
+        }
+        else
+        {
+            snprintf(message, sizeof(message), "Put it in %s/%s", MODS_ROOT, folder);
+            result = 0;
+        }
+    }
+    buf_free(&zip);
+    say(0, message);
+    return result;
+}
+
+/*
+ * A server mod downloaded into the mods folder, with the mods it needs that the folder does not have (or has, but can't install), and
+ * chosen, so that START installs it.
+ */
+static void download_online(int index)
+{
+    task_title = "Downloading mods";
+    task_open = 1;
+    task_count = 0;
+    task_state = TASK_RUNNING;
+    snprintf(task_status, sizeof(task_status), "Downloading...");
+    draw();
+
+    char err[256];
+    if (http_init(err, sizeof(err)) < 0)
+    {
+        finish(TASK_FAILED, err);
+        return;
+    }
+    char *wanted = calloc((size_t)online_count, 1);
+    if (!wanted)
+    {
+        finish(TASK_FAILED, "Out of memory.");
+        return;
+    }
+    /* What it needs, and what they need, that is not in the mods folder already */
+    wanted[index] = 1;
+    for (int more = 1; more;)
+    {
+        more = 0;
+        for (int i = 0; i < online_count; i++)
+            for (int d = 0; wanted[i] && d < online[i].dependency_count; d++)
+            {
+                const char *id = online[i].dependencies[d];
+                int k = server_find(online, online_count, id);
+                if (mods_find(mods, mod_count, id) >= 0 || k < 0 || wanted[k])
+                    continue;
+                wanted[k] = 1;
+                more = 1;
+            }
+    }
+    for (int i = 0; i < online_count; i++)
+        for (int d = 0; wanted[i] && d < online[i].dependency_count; d++)
+        {
+            const char *id = online[i].dependencies[d];
+            if (mods_find(mods, mod_count, id) < 0 && server_find(online, online_count, id) < 0)
+            {
+                char message[300];
+                snprintf(message, sizeof(message), "%s needs %s, which is neither in your mods nor on the server.", online[i].name, id);
+                say_in(BAD, message);
+            }
+        }
+
+    /* The mod first, then what it needs */
+    int tried = 0, got = 0, got_it = 0;
+    for (int pass = 0; pass < 2; pass++)
+        for (int i = 0; i < online_count; i++)
+        {
+            if (!wanted[i] || (pass == 0) != (i == index))
+                continue;
+            tried++;
+            if (download_one(&online[i]) == 0)
+            {
+                got++;
+                got_it |= i == index;
+            }
+            /* The next one's folder is chosen knowing this one's */
+            load_mods(1);
+        }
+    free(wanted);
+
+    /* Chosen, with what it needs, so START is there to install them */
+    int k = got_it ? mods_find(mods, mod_count, online[index].mod_id) : -1;
+    if (k >= 0)
+    {
+        mods_set_enabled(mods, mod_count, k, 1);
+        /* Its row, now with the mods folder's */
+        selected = k;
+    }
+    char message[200];
+    if (got == tried)
+    {
+        if (k >= 0 && changed())
+            snprintf(message, sizeof(message), "Downloaded %s%s, and chose it in your mods: START installs it.", online[index].name,
+                     got > 1 ? " and what it needs" : "");
+        else
+            snprintf(message, sizeof(message), "Downloaded %s%s.", online[index].name, got > 1 ? " and what it needs" : "");
+        finish(TASK_DONE, message);
+    }
+    else if (got)
+    {
+        snprintf(message, sizeof(message), "Downloaded %d of %d mods; see above.", got, tried);
+        finish(TASK_WARNING, message);
+    }
+    else
+    {
+        finish(TASK_FAILED, tried > 1 ? "Nothing could be downloaded." : "It could not be downloaded.");
+    }
 }
 
 /* ---- Installing ---- */
@@ -1158,6 +1627,7 @@ static void install(void)
     int patched = exists(patch);
 
     /* The install screen, until the install ends and O goes back */
+    task_title = "Installing mods";
     task_open = 1;
     task_count = 0;
     task_state = TASK_RUNNING;
@@ -1337,6 +1807,8 @@ int main(void)
         choose_game(0);
     else if (title_count > 1)
         choosing = 1;
+    if (title_count)
+        load_online();
 
     SceCtrlData pad;
     unsigned last = 0;
@@ -1376,7 +1848,7 @@ int main(void)
                 details_scroll++;
             if ((pressed & SCE_CTRL_UP) && details_scroll > 0)
                 details_scroll--;
-            int shots = mods[details_mod].screenshot_count;
+            int shots = details_info.screenshot_count;
             if (shots > 1 && (pressed & (SCE_CTRL_RTRIGGER | SCE_CTRL_R1 | SCE_CTRL_RIGHT)))
             {
                 details_shot = (details_shot + 1) % shots;
@@ -1390,7 +1862,8 @@ int main(void)
         }
         else
         {
-            if ((pressed & SCE_CTRL_DOWN) && selected + 1 < mod_count)
+            int total = row_count();
+            if ((pressed & SCE_CTRL_DOWN) && selected + 1 < total)
                 selected++;
             if ((pressed & SCE_CTRL_UP) && selected > 0)
                 selected--;
@@ -1400,20 +1873,32 @@ int main(void)
                 scroll = selected;
             if (selected >= scroll + rows)
                 scroll = selected - rows + 1;
-            if (scroll > 0 && mod_count - scroll < rows)
-                scroll = mod_count > rows ? mod_count - rows : 0;
-            if ((pressed & SCE_CTRL_CROSS) && mod_count && mods[selected].valid)
+            if (scroll > 0 && total - scroll < rows)
+                scroll = total > rows ? total - rows : 0;
+            int online_row = total ? row_online(selected) : -1, update = total ? row_update(selected) : -1;
+            /* X: chooses one of the mods folder's, or downloads one of the server's */
+            if ((pressed & SCE_CTRL_CROSS) && online_row >= 0)
+                download_online(online_row);
+            else if ((pressed & SCE_CTRL_CROSS) && selected < mod_count && mods[selected].valid)
                 toggle(selected);
-            if ((pressed & SCE_CTRL_TRIANGLE) && mod_count && mods[selected].valid)
+            else if ((pressed & SCE_CTRL_TRIANGLE) && online_row >= 0)
+                open_online_details(online_row);
+            else if ((pressed & SCE_CTRL_TRIANGLE) && selected < mod_count && mods[selected].valid)
                 open_details(selected);
-            if (pressed & SCE_CTRL_SELECT)
+            /* R: the server's newer version of one of the mods folder's */
+            else if ((pressed & (SCE_CTRL_RTRIGGER | SCE_CTRL_R1)) && update >= 0)
+                download_online(update);
+            else if (pressed & SCE_CTRL_SELECT)
+            {
                 load_mods(1);
-            if ((pressed & SCE_CTRL_SQUARE) && title_count > 1)
+                load_online();
+            }
+            else if ((pressed & SCE_CTRL_SQUARE) && title_count > 1)
             {
                 chooser_selected = current;
                 choosing = 1;
             }
-            if ((pressed & SCE_CTRL_START) && changed())
+            else if ((pressed & SCE_CTRL_START) && changed())
                 install();
         }
         draw();

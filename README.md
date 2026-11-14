@@ -27,14 +27,23 @@ The list shows every mod in `ux0:data/soundshaper/`, and under it the selected m
 | ---------------------- | ---------------------------------------------------------------------------------------- |
 | **D-pad / left stick** | Moves through the list.                                                                  |
 | **Triangle**           | The selected mod's details: all of its description, its changelog, and its screenshots (**L** / **R** to go through them). |
-| **X**                  | Toggle a mod (not one whose `mod.json` is missing or incomplete: it is shown in red).    |
+| **X**                  | Toggle a mod (not one whose `mod.json` is missing or incomplete: it is shown in red). On a mod from the server, download it (see below). |
+| **R**                  | Update a mod the server has a newer version of (or download it again, when yours can't be installed). |
 | **Square**             | Change game version to mod, only shown when more than one copy of the game is installed. |
-| **SELECT**             | Reaload the mods folder again.                                                           |
+| **SELECT**             | Reload the mods folder, and the server's mods.                                           |
 | **START**              | Install the mods. Shown only when what is chosen differs from what is installed.         |
 
 When an installed mod's folder has a higher `version` in its `mod.json` than the one installed, the list says "update: version 1 to 2" next to it, the app says so when it opens, and START is shown so it can be installed.
 
 A mod that can't be applied (see below) is not installed: it stays chosen, so START stays available once it's fixed.
+
+### Mods from the server
+
+Under your mods, the list also shows the PS Vita mods on [sound.ture.fish](https://sound.ture.fish) that your mods folder doesn't have, by name, with their version and size (the Vita has to be online; when it isn't, the app says so and lists only your mods). **X** downloads one, with the mods it needs that your mods folder doesn't have, and **Triangle** shows its details: its description, its changelog, who uploaded it, and its screenshots. When the server has a newer version of one of your mods, the list says "version 2 on the server" next to it, and **R** gets it.
+
+A downloaded mod goes into `ux0:data/soundshaper/`, in the folder of the mod that has its `id` already (which it replaces), or else in a folder named after its `id`. Each download is checked against the size and SHA-256 the server gives it, and replaces the old folder only once it is unpacked whole. The mod is then chosen in your list, with what it needs, so START installs it.
+
+The Vita doesn't know the certificates servers use now, so the app uses HTTPS without checking the server's certificate, and plain HTTP if HTTPS doesn't work at all.
 
 ## Mods
 

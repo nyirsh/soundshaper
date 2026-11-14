@@ -34,6 +34,9 @@ typedef struct {
  */
 int list_dir(const char *path, dir_entry **entries, int *count);
 
+/* A folder and everything in it, or a file: 0, or -1 when something could not be removed */
+int remove_tree(const char *path);
+
 /* An archive path as it is compared: lower case, '/' only, no leading '/' */
 void normalize_path(char *path);
 

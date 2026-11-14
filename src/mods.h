@@ -79,6 +79,9 @@ void mods_set_enabled(mod_info *mods, int count, int index, int enabled);
 /* An enabled mod that needs that one, or -1 */
 int mods_needed_by(const mod_info *mods, int count, int index);
 
+/* The bit of a platform, by its key in mod.json ("psvita"): 0 for one that is not known */
+unsigned mods_platform_bit(const char *key);
+
 /* The platforms in those bits, by name, with ", " between them */
 void mods_platform_names(unsigned platforms, char *out, size_t len);
 

@@ -19,6 +19,9 @@
 #include <psp2/io/stat.h>
 #else
 #include <dirent.h>
+#ifndef _WIN32
+#include <unistd.h>
+#endif
 #endif
 
 static int add_entry(dir_entry **entries, int *count, const char *name, int is_dir)
@@ -134,6 +137,30 @@ int make_parents(const char *path)
         dir[i] = '/';
     }
     return 0;
+}
+
+int remove_tree(const char *path)
+{
+    struct stat st;
+    if (stat(path, &st) != 0) return 0;
+    if (!S_ISDIR(st.st_mode)) return remove(path) == 0 ? 0 : -1;
+    dir_entry *entries;
+    int count, result = 0;
+    if (list_dir(path, &entries, &count) < 0) return -1;
+    for (int i = 0; i < count; i++) {
+        char child[1024];
+        snprintf(child, sizeof(child), "%s/%s", path, entries[i].name);
+        if (remove_tree(child) < 0) result = -1;
+    }
+    free(entries);
+#ifdef __vita__
+    if (sceIoRmdir(path) < 0) result = -1;
+#elif defined(_WIN32)
+    if (_rmdir(path) != 0) result = -1;
+#else
+    if (rmdir(path) != 0) result = -1;
+#endif
+    return result;
 }
 
 void normalize_path(char *path)

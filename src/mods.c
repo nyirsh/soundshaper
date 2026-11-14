@@ -58,6 +58,13 @@ void mods_platform_names(unsigned platforms, char *out, size_t len)
     }
 }
 
+unsigned mods_platform_bit(const char *key)
+{
+    for (int i = 0; i < PLATFORM_COUNT; i++)
+        if (strcmp(PLATFORMS[i].key, key) == 0) return PLATFORMS[i].bit;
+    return 0;
+}
+
 /* Whether a path from a mod's mod.json stays in its folder: no backslashes, not from the root or a drive, and no ".." */
 static int inside_folder(const char *path)
 {
