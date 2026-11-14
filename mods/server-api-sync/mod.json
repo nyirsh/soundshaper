@@ -1,6 +1,6 @@
 {
-  "name": "Server API Core",
-  "id": "server-api-core",
+  "name": "Server API Sync",
+  "id": "server-api-sync",
   "version": 1,
   "author": "turecross321",
   "description": "Sends mod list to server and gathers information about the instance.",

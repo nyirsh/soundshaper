@@ -24,7 +24,7 @@ SERVERAPI_OnLogin({
 });
 ```
 
-[Server API Core](../server-api-core) is a complete example.
+[Server API Sync](../server-api-sync) is a complete example.
 
 | Function | |
 | --- | --- |
