@@ -1,5 +1,5 @@
 // server-mod-list: each time the game signs in, posts the installed mods to the server's modlist endpoint
-// (SoundShaper's mods.json, as it is: { "generated_by": ..., "mods": [ ... ] }), with server-api.
+// (SoundShaper's mods.json, as it is: { "generated_by": ..., "mods": [ ... ] }), with soundshaper-server-api.
 
 SERVERAPI_OnLogin({
     execute = function() {

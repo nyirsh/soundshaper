@@ -1,4 +1,4 @@
-# Server API
+# SoundShaper-Server-Api
 
 A core mod for other mods. It lets them post JSON to endpoints of their choosing on the server the game signs in to, through the game's own signed-in connection, and get the answer back. The server decides what each endpoint means.
 
@@ -7,7 +7,7 @@ A core mod for other mods. It lets them post JSON to endpoints of their choosing
 A mod that uses it lists both core mods in its `mod.json`:
 
 ```json
-"dependencies": ["mod-core", "server-api"]
+"dependencies": ["mod-core", "soundshaper-server-api"]
 ```
 
 It ships a script at `SoundShaper/Mods/<its id>.gm`, which [Mod core](../mod-core/README.md) loads when the game starts, so it doesn't need to edit any game file:
@@ -31,6 +31,7 @@ SERVERAPI_OnLogin({
 | `SERVERAPI_Post(endpoint, data, callback, callbackData)` | Posts `data` to `endpoint` (text, e.g. `"/scores"`). `data` is a table (sent as JSON), a string of JSON, or `null`. Posts wait until the game is signed in, and are sent one at a time, in order. `callback(callbackData, response, errCode)` is optional. Returns `false` (and never calls back) if the post is refused: no endpoint, or too many waiting (64). |
 | `SERVERAPI_OnLogin(handler)` | Calls `handler.execute()` each time the game signs in. If it already has, it calls it straight away too. |
 | `SERVERAPI_IsOnline()` | Whether the game is signed in. |
+| `SERVERAPI_Route(endpoint)` | The route a post to `endpoint` goes to, from the server's root, e.g. `/~identity:<player>/~record:%2F~level:custom:serverInfo.post`, for logs and toasts. The endpoint is put in as it is, not URL-encoded. |
 | `SERVERAPI_ErrorText(errCode)` | An `errCode` in words, e.g. for a mod's own status. |
 
 `errCode` is `SERVERAPI_OK` (0), or one of these:

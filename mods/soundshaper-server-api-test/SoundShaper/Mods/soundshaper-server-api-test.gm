@@ -1,17 +1,14 @@
-// api-test: SELECT, anywhere, asks for an endpoint, then for the JSON to send (the system keyboard, as the search does,
-// with its 26 characters at most), then posts a score record with that endpoint, as typed, as its id to the server
-// (Watermelon_Record_Post: POST <server>/~identity:<player>/~record:<the id, URL-encoded>.post, with
-// data=<the JSON> as its body), as server-api does, through the game's own signed-in connection. It shows as toasts what it
-// sends, then the answer: its JSON when the game hands it on, that it worked when it does not, or the error. Each step
-// is in the log, and the mod's status, too.
-
-global APITEST_BUCKET = 7302;             // the game's request group for these, unused by the game (server-api's is 7301)
-global APITEST_TIMEOUT_MS = 30000;
+// soundshaper-server-api-test: SELECT, anywhere, asks for an endpoint, then for the JSON to send (the system keyboard, as the search does,
+// with its 26 characters at most), then posts that JSON to that endpoint through soundshaper-server-api (SERVERAPI_Post), which
+// sends it over the game's own signed-in connection to the server's modded endpoint of that name:
+//   POST <server>/~identity:<player>/~record:%2F~level:custom:<endpoint>.post, with data=<the JSON> as its body
+// It shows as toasts what it sends, then the answer: its JSON when the game hands it on, that it worked when it does
+// not, or the error. Each step is in the log, and the mod's status, too.
 
 global APITEST;
 if (!?APITEST) {
     APITEST = {
-        path = "/modlist",       // what the endpoint's keyboard starts with: the last one entered
+        path = "serverInfo",       // what the endpoint's keyboard starts with: the last one entered
         body = "{}",             // what the body's keyboard starts with: the last one entered
         asking = false,          // the keyboard is open
         input = null,            // its process
@@ -20,9 +17,7 @@ if (!?APITEST) {
         toAskBody = false,       // the path was entered: ask for the body on the next frame
         toSend = null,           // { path, body } entered, to send on the next frame
         pendingText = null,      // the text entered, while it is toasted
-        pendingPath = null,      // the path made from it, while it is toasted
-        waiting = null,          // the request that is out: { path, waitedMs }
-        serial = 0,              // which request an answer is to
+        pendingPath = null,      // the endpoint entered, while its route is toasted
         selectWasDown = false,
     };
 }
@@ -35,13 +30,13 @@ global APITEST_Shorten = function(text, n) {
 };
 
 global APITEST_Status = function(text) {
-    GameSystem.trace("api-test: ", text);
-    MODCORE_SetStatus("api-test", text);
+    GameSystem.trace("soundshaper-server-api-test: ", text);
+    MODCORE_SetStatus("soundshaper-server-api-test", text);
 };
 
 // Shows a toast, then calls then() once it is on screen
 global APITEST_Toasted = function(text, then) {
-    TOAST_ShowTitled("API test", text, 1500, {
+    TOAST_ShowTitled("SoundShaper-Server-Api-Test", text, 1500, {
         fadeIn = false,
         then = then,
         onShown = function() {
@@ -53,48 +48,41 @@ global APITEST_Toasted = function(text, then) {
 
 global APITEST_Result = function(result) {
     APITEST_Status(result);
-    TOAST_ShowTitled("API test", result, 6000);
+    TOAST_ShowTitled("SoundShaper-Server-Api-Test", result, 6000);
 };
 
-// Posts a score record with path as its id, and data=<json> as its body
+// Posts json to the endpoint path, through soundshaper-server-api, which queues it, sends it and times it out
 global APITEST_Send = function(path, json) {
     global APITEST;
-    if (!OnlineCoordinator_IsOnline()) {
+    if (!SERVERAPI_IsOnline()) {
         APITEST_Result("Not signed in: requests go through the game's connection");
         return;
     }
-    APITEST.serial += 1;
-    APITEST.waiting = { path = path, waitedMs = 0, serial = APITEST.serial };
-    APITEST_Status("Posting a record to " + path + ": " + json);
-    TOAST_ShowTitled("API test", "Posting the record", 2000);
-    local body = { data = Watermelon_UrlEncode(json) };
-    local sent = Watermelon_Record_Post(APITEST_OnResponse, APITEST.serial, APITEST_BUCKET, path, body);
-    if (?sent && !sent) {
-        APITEST.waiting = null;
-        APITEST_Result("The game would not send the request");
+    local route = SERVERAPI_Route(path);
+    APITEST_Status("Posting to " + route + ": " + json);
+    TOAST_ShowTitled("SoundShaper-Server-Api-Test", "Posting to " + route, 2000);
+    if (!SERVERAPI_Post(path, json, APITEST_OnResponse, path)) {
+        APITEST_Result("soundshaper-server-api would not send it (too many waiting?)");
     }
 };
 
-// The game calls this with the server's answer
-global APITEST_OnResponse = function(serial, results, errCode) {
-    global APITEST;
-    if (!?APITEST.waiting || APITEST.waiting.serial != serial) {
-        return; // answered after it timed out
-    }
-    APITEST.waiting = null;
-    if (errCode != 0) {
-        APITEST_Result("Failed: error " + errCode);
+// soundshaper-server-api calls this with the server's answer, or what went wrong
+global APITEST_OnResponse = function(path, response, errCode) {
+    // First, so the log shows the answer reached the script (and what it is) before anything is done with it
+    GameSystem.trace("soundshaper-server-api-test: answer to ", path, ": errCode ", errCode, ", ", typeName(response));
+    if (errCode != SERVERAPI_OK) {
+        APITEST_Result(path + " failed: " + SERVERAPI_ErrorText(errCode));
         return;
     }
-    if (!?results) {
-        APITEST_Result("Worked (error 0), no answer handed on");
+    if (!?response) {
+        APITEST_Result(path + " worked, no answer handed on");
         return;
     }
-    local text = "" + results;
-    if (typeName(results) == "table") {
-        text = GameMonkey2JSON(results);
+    local text = "" + response;
+    if (typeName(response) == "table") {
+        text = GameMonkey2JSON(response);
     }
-    APITEST_Result("Answer: " + APITEST_Shorten(text, 120));
+    APITEST_Result(path + ": " + APITEST_Shorten(text, 120));
 };
 
 // The keyboard is done: text is what was entered, or null when it was cancelled or failed
@@ -118,7 +106,7 @@ global APITEST_Ask = function(text, done) {
     APITEST.keyboardDone = done;
     if (!?GameSystem.runProcess("SoundShaper_ApiTestKeyboard")) {
         APITEST_Status("Could not start the keyboard's process");
-        TOAST_ShowTitled("API test", "Couldn't start the keyboard");
+        TOAST_ShowTitled("SoundShaper-Server-Api-Test", "Couldn't start the keyboard");
         APITEST_KeyboardDone(null);
     }
 };
@@ -131,8 +119,9 @@ global APITEST_PathDone = function(text) {
         APITEST.pendingText = text;
         APITEST_Toasted("Entered: " + text, function() {
             APITEST.pendingPath = APITEST.pendingText;
-            APITEST_Status("Path: " + APITEST.pendingPath);
-            APITEST_Toasted("Path: " + APITEST.pendingPath, function() {
+            local route = SERVERAPI_Route(APITEST.pendingPath);
+            APITEST_Status("Path: " + route);
+            APITEST_Toasted("Path: " + route, function() {
                 APITEST.toAskBody = true; // asked on the next frame
             });
         });
@@ -159,8 +148,8 @@ global APITEST_BodyDone = function(text) {
 };
 
 // SELECT, pressed now, anywhere (not while held with Triangle: SELECT + Triangle is the debug menu). Pressed while
-// the keyboard is meant to be open, it gives up on it, so a stuck one can be tried again. Also: the path entered is
-// sent, and a request that is out times out.
+// the keyboard is meant to be open, it gives up on it, so a stuck one can be tried again. Also: the body is asked for,
+// and the request sent, a frame after what came before them.
 GAMEUPDATEDATA.registerAction({
     update = function(msElapsed) {
         global APITEST;
@@ -173,14 +162,6 @@ GAMEUPDATEDATA.registerAction({
             local request = APITEST.toSend;
             APITEST.toSend = null;
             APITEST_Send(request.path, request.body);
-        }
-        if (?APITEST.waiting) {
-            APITEST.waiting.waitedMs += msElapsed;
-            if (APITEST.waiting.waitedMs > APITEST_TIMEOUT_MS) {
-                APITEST.waiting = null;
-                Watermelon_Purge(APITEST_BUCKET);
-                APITEST_Result("Failed: no answer in 30 s");
-            }
         }
 
         local down = Input.isKeyPressed(JOYSTICK0_SELECT);

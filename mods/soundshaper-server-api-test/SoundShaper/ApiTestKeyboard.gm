@@ -1,4 +1,4 @@
-// A process of api-test's (see SoundShaper/Mods/api-test.gm), in a script of its own at the path its name gives
+// A process of soundshaper-server-api-test's (see SoundShaper/Mods/soundshaper-server-api-test.gm), in a script of its own at the path its name gives
 // ("_" for "/"), as the engine finds processes by it.
 
 global SoundShaper_ApiTestKeyboard = function(p) {
@@ -22,7 +22,7 @@ global SoundShaper_ApiTestKeyboard = function(p) {
             local input = GameSystem.runProcess("Platformer/GenericTextInputProcessIME");
             if (!?input) {
                 APITEST_Status("Could not start the text input process");
-                TOAST_ShowTitled("API test", "Couldn't start the keyboard");
+                TOAST_ShowTitled("SoundShaper-Server-Api-Test", "Couldn't start the keyboard");
                 APITEST_KeyboardDone(null);
             } else {
                 APITEST.input = input;
