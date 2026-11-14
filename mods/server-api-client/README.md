@@ -28,7 +28,7 @@ SERVERAPI_OnLogin({
 
 | Function | |
 | --- | --- |
-| `SERVERAPI_Post(endpoint, data, callback, callbackData)` | Posts `data` to `endpoint` (text, e.g. `"/scores"`). `data` is a table (sent as JSON), a string of JSON, or `null`. Posts wait until the game is signed in, and are sent one at a time, in order. `callback(callbackData, response, errCode)` is optional. Returns `false` (and never calls back) if the post is refused: no endpoint, or too many waiting (64). |
+| `SERVERAPI_Post(endpoint, data, callback, callbackData)` | Posts `data` to `endpoint` (text, e.g. `"/scores"`). `data` is a table (sent as JSON), a string of JSON, or `null`. Posts wait until the game is signed in, and are sent one at a time, in order. Data too big for one post is sent in parts automatically (see [For servers](#for-servers)). `callback(callbackData, response, errCode)` is optional. Returns `false` (and never calls back) if the post is refused: no endpoint, or too many waiting (64). |
 | `SERVERAPI_OnLogin(handler)` | Calls `handler.execute()` each time the game signs in. If it already has, it calls it straight away too. |
 | `SERVERAPI_IsOnline()` | Whether the game is signed in. |
 | `SERVERAPI_Route(endpoint)` | The route a post to `endpoint` goes to, from the server's root, e.g. `/~identity:<player>/~record:%2F~level:custom:serverInfo.post`, for logs and toasts. The endpoint is put in as it is, not URL-encoded. |
@@ -54,6 +54,8 @@ POST <the game's base URL>/~identity:<player id>/~record:%2F~level:custom:<endpo
 So `SERVERAPI_Post("/modlist", ...)` arrives as `POST .../~identity:<player id>/~record:%2F~level:custom:%2Fmodlist.post`. The `custom:` prefix keeps these apart from real level ids. Check that `<player id>` is the signed-in player's, as the score route does.
 
 The body is a form, as the game sends scores: `data=<the JSON, URL-encoded>`.
+
+The game cuts a score's body off at about 2000 bytes, so URL-encoded JSON longer than 1800 characters (`SERVERAPI_PART_SIZE`) is sent in parts, one post each, in order, to the same route: `transfer=<id>&part=<from 0>&parts=<how many>&data=<this part of the URL-encoded JSON>`. A part never cuts through a `%XX` escape, but it can cut through a UTF-8 character, so join the parts' `data` as they came (still encoded) and decode the whole. Answer each part before the last with any success (`{}`); the answer to the last one is what the mod's callback gets. `part=0` starts a transfer over. `transfer` is unique within a game session only.
 
 Answer with whatever JSON the endpoint should return; the mod's callback gets it as a table. The game's own score posts only look at whether they worked, so it may not hand the answer on: then the callback gets `null`, with `errCode` 0 for a success.
 

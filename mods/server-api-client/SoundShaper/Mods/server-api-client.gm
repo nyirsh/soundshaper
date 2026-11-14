@@ -5,6 +5,8 @@
 // (Watermelon_Record_Post) with "custom:<endpoint>" as the record's id, which the game URL-encodes into the path:
 //   POST <server>/~identity:<player>/~record:%2F~level:custom:<endpoint, URL-encoded>.post
 //   body: data=<the JSON, URL-encoded>
+// The game cuts a body off at about 2000 bytes, so longer JSON goes in parts, one post each, in order:
+//   body: transfer=<id>&part=<from 0>&parts=<how many>&data=<that part of the URL-encoded JSON>
 // The server decides what each endpoint means. (The engine's own HttpManager can't be used: on the retail Vita it
 // freezes the game.)
 //
@@ -25,7 +27,8 @@
 
 global SERVERAPI_BUCKET = 7301;          // the game's request group for these, unused by the game itself
 global SERVERAPI_MAX_QUEUED = 64;        // posts waiting at once
-global SERVERAPI_TIMEOUT_MS = 30000;     // how long one post may take
+global SERVERAPI_TIMEOUT_MS = 30000;     // how long one part of a post may take
+global SERVERAPI_PART_SIZE = 1800;       // URL-encoded characters of JSON per post: the game cuts a body off at about 2000 bytes
 
 // errCode values of the API's own; any other non-zero one is the game's network error
 global SERVERAPI_OK = 0;
@@ -43,7 +46,8 @@ if (!?SERVERAPI) {
         head = 0,
         tail = 0,
         current = null,          // the post being sent
-        waitedMs = 0,
+        waitedMs = 0,            // since its current part was sent
+        nextTransfer = 0,        // the id of the next post sent in parts
 
         loginHandlers = {},
         loginHandlerCount = 0,
@@ -82,17 +86,35 @@ if (!?SERVERAPI) {
             }
         },
 
-        // Sends the next post, if one is waiting
+        // Starts the next post, if one is waiting: its JSON, URL-encoded, in as many parts as it takes
         sendNext = function() {
             local post = this.pop();
             if (!?post) {
                 return;
             }
+            local split = SERVERAPI_Split(SERVERAPI_UrlEncode(post.json));
+            post.pieces = split.pieces;
+            post.parts = split.count;
+            post.part = 0;
+            if (post.parts > 1) {
+                post.transfer = "" + this.nextTransfer;
+                this.nextTransfer += 1;
+            }
             this.current = post;
+            this.sendPart(post);
+        },
+
+        // Sends the current part of a post
+        sendPart = function(post) {
             this.waitedMs = 0;
+            local fields = { data = post.pieces[post.part] };
+            if (post.parts > 1) {
+                fields.transfer = post.transfer;
+                fields.part = "" + post.part;
+                fields.parts = "" + post.parts;
+            }
             // False when the game did not send it (as its own score sync checks); a lost one times out
-            local sent = Watermelon_Record_Post(SERVERAPI_OnResponse, null, SERVERAPI_BUCKET, post.endpoint,
-                { data = Watermelon_UrlEncode(post.json) });
+            local sent = Watermelon_Record_Post(SERVERAPI_OnResponse, null, SERVERAPI_BUCKET, post.endpoint, fields);
             if (?sent && !sent) {
                 this.current = null;
                 this.finish(post, null, SERVERAPI_ERROR_SEND);
@@ -104,11 +126,17 @@ if (!?SERVERAPI) {
             if (!?post) {
                 return; // answered after it timed out
             }
-            this.current = null;
             if (errCode != 0) {
+                this.current = null;
                 this.finish(post, null, errCode);
                 return;
             }
+            if (post.part + 1 < post.parts) {
+                post.part += 1; // the server kept that part: on to the next
+                this.sendPart(post);
+                return;
+            }
+            this.current = null;
             local response = null;
             if (?results) {
                 response = results;
@@ -191,6 +219,65 @@ global SERVERAPI_ErrorText = function(errCode) {
     if (errCode == SERVERAPI_ERROR_SEND) { return "the game would not send it"; }
     if (errCode == SERVERAPI_ERROR_OFFLINE) { return "signed out"; }
     return "network error " + errCode;
+};
+
+// URL-encodes text (RFC 3986: letters, digits and - _ . ~ stay, every other byte becomes %XX). Done here rather than
+// with Watermelon_UrlEncode, which passes its output through a printf-style formatter, so the %XX escapes get eaten
+// (JSON came out as just "%").
+global SERVERAPI_HEX = "0123456789ABCDEF";
+global SERVERAPI_UrlEncode = function(text) {
+    if (!?text) {
+        return "";
+    }
+    local out = "";
+    local n = text.Length();
+    local runStart = 0; // the start of the characters waiting to be copied as they are
+    for (i = 0; i < n; i += 1) {
+        local c = text.GetAt(i);
+        if (c < 0) {
+            c += 256; // a byte over 127, read as signed
+        }
+        local plain = (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57)
+            || c == 45 || c == 95 || c == 46 || c == 126;
+        if (!plain) {
+            if (i > runStart) {
+                out = out + text.Mid(runStart, i - runStart);
+            }
+            out = out + "%" + SERVERAPI_HEX.Mid(c >> 4, 1) + SERVERAPI_HEX.Mid(c & 15, 1);
+            runStart = i + 1;
+        }
+    }
+    if (n > runStart) {
+        out = out + text.Mid(runStart, n - runStart);
+    }
+    return out;
+};
+
+// URL-encoded text in pieces of at most SERVERAPI_PART_SIZE characters, none cutting through a %XX escape:
+// { pieces = { from 0 }, count } (one empty piece for empty text)
+global SERVERAPI_Split = function(encoded) {
+    local pieces = {};
+    local count = 0;
+    local n = encoded.Length();
+    local start = 0;
+    while (start < n) {
+        local cut = start + SERVERAPI_PART_SIZE;
+        if (cut >= n) {
+            cut = n;
+        } else if (encoded.GetAt(cut - 1) == 37) {        // '%': the escape would be cut
+            cut -= 1;
+        } else if (encoded.GetAt(cut - 2) == 37) {
+            cut -= 2;
+        }
+        pieces[count] = encoded.Mid(start, cut - start);
+        count += 1;
+        start = cut;
+    }
+    if (count == 0) {
+        pieces[0] = "";
+        count = 1;
+    }
+    return { pieces = pieces, count = count };
 };
 
 // The game calls this with the server's answer to each post
