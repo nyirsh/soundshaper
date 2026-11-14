@@ -30,6 +30,7 @@ global FULLCAMPAIGNSCORES_Post = function(leaderboardURL, recordData) {
         return false;
     }
     GameSystem.trace("full-campaign-scores: posting the record for ", levelId);
+    print("full-campaign-scores: posting the record for " + levelId);
     Watermelon_Record_Post(function() {}, null, 1, levelId, recordData);
     return true;
 };

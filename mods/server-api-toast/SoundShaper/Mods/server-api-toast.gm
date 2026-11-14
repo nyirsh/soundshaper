@@ -1,10 +1,11 @@
-// server-api-toast: each time the server answers server-api-sync's handshake, shows a toast saying which server the
-// game is connected to, which mods it has updates for, and which mods it doesn't have.
+// server-api-toast: each time the game signs in to a server with the API (once server-api-client's handshake is
+// answered), shows a toast saying which server the game is connected to, which mods it has updates for, and which mods
+// it doesn't have.
 
-SERVERAPISYNC_OnHandshake({
+SERVERAPI_OnLogin({
     execute = function() {
-        local outdated = SERVERAPISYNC_GetOutdated();
-        local unknown = SERVERAPISYNC_GetUnknown();
+        local outdated = SERVERAPI_GetOutdated();
+        local unknown = SERVERAPI_GetUnknown();
         local outdatedCount = tableCount(outdated);
         local unknownCount = tableCount(unknown);
 
@@ -37,6 +38,6 @@ SERVERAPISYNC_OnHandshake({
                 text = text + " " + unknown[i];
             }
         }
-        TOAST_ShowTitled("Connected to " + SERVERAPISYNC_GetServerName(), text, 6000);
+        TOAST_ShowTitled("Connected to " + SERVERAPI_GetServerName(), text, 6000);
     }
 });

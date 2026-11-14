@@ -48,8 +48,9 @@ A mod can say how it's doing in one short line, which the [Mods list](../mods-li
 
 | Function | |
 | --- | --- |
-| `MODCORE_SetStatus(id, text)` | Sets that mod's status. Use its own id. |
+| `MODCORE_SetStatus(id, text)` | Sets that mod's status. Use its own id. Each change is also logged, as `MODCORE_Log` does. |
 | `MODCORE_GetStatus(id)` | That mod's status, or `null` if it has none. |
+| `MODCORE_Log(id, text)` | Logs `<id>: <text>` with both `GameSystem.trace` and `print`. Only `print` reaches RPCS3's `TTY.log`, so log with this (or `print`) to see a mod's log there. |
 
 ```
 MODCORE_SetStatus("my-mod", "Connected");

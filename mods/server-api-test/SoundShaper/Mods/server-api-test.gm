@@ -29,8 +29,8 @@ global APITEST_Shorten = function(text, n) {
     return text;
 };
 
+// The status in the Mods list, which mod-core also logs (to the TTY log too)
 global APITEST_Status = function(text) {
-    GameSystem.trace("server-api-test: ", text);
     MODCORE_SetStatus("server-api-test", text);
 };
 
@@ -58,6 +58,10 @@ global APITEST_Send = function(path, json) {
         APITEST_Result("Not signed in: requests go through the game's connection");
         return;
     }
+    if (!SERVERAPI_IsAvailable()) {
+        APITEST_Result("The server doesn't have the API (or is still being checked)");
+        return;
+    }
     local route = SERVERAPI_Route(path);
     APITEST_Status("Posting to " + route + ": " + json);
     TOAST_ShowTitled("Server API Test", "Posting to " + route, 2000);
@@ -69,7 +73,7 @@ global APITEST_Send = function(path, json) {
 // server-api-client calls this with the server's answer, or what went wrong
 global APITEST_OnResponse = function(path, response, errCode) {
     // First, so the log shows the answer reached the script (and what it is) before anything is done with it
-    GameSystem.trace("server-api-test: answer to ", path, ": errCode ", errCode, ", ", typeName(response));
+    MODCORE_Log("server-api-test", "answer to " + path + ": errCode " + errCode + ", " + typeName(response));
     if (errCode != SERVERAPI_OK) {
         APITEST_Result(path + " failed: " + SERVERAPI_ErrorText(errCode));
         return;
@@ -78,9 +82,11 @@ global APITEST_OnResponse = function(path, response, errCode) {
         APITEST_Result(path + " worked, no answer handed on");
         return;
     }
-    local text = "" + response;
+    local text = null;
     if (typeName(response) == "table") {
-        text = GameMonkey2JSON(response);
+        text = GameMonkey2JSON(response); // not "" + response: a table can't be added to text
+    } else {
+        text = "" + response;
     }
     APITEST_Result(path + ": " + APITEST_Shorten(text, 120));
 };

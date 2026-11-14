@@ -28,8 +28,7 @@ if (!?AUTOLOGIN) {
         offlineMs = 0,
 
         status = function(text) {
-            MODCORE_SetStatus("autologin", text);
-            GameSystem.trace("autologin: ", text);
+            MODCORE_SetStatus("autologin", text); // which mod-core also logs (to the TTY log too)
         },
 
         toast = function(text) {
@@ -136,7 +135,7 @@ if (!?AUTOLOGIN) {
                 this.status("Signed out (error " + error + "), so not signing back in");
                 return;
             }
-            GameSystem.trace("autologin: the connection dropped (last error ", error, "), signing back in");
+            MODCORE_Log("autologin", "the connection dropped (last error " + error + "), signing back in");
             this.toast("Signing back in...");
             this.startSigningIn(true);
         },

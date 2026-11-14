@@ -87,16 +87,29 @@ global MODCORE_GetGeneratedBy = function() {
 };
 
 // A mod's status: a short line on how it is doing ("Connected", "3 messages waiting"), shown in the Mods list. Text, or
-// null to have none. Any mod can set its own, whenever it likes.
+// null to have none. Any mod can set its own, whenever it likes. Each change is also logged as "<id>: <status>", with
+// print as well as trace, as only print reaches the TTY log (RPCS3's TTY.log)
 global MODCORE_SetStatus = function(id, text) {
     global MODCORE;
     if (!?id) {
         return;
     }
-    if (?text && typeName(text) != "string") {
+    if (?text && typeName(text) == "table") {
+        text = GameMonkey2JSON(text); // a table can't be added to text
+    } else if (?text && typeName(text) != "string") {
         text = "" + text;
     }
+    local before = MODCORE.statuses[id];
     MODCORE.statuses[id] = text;
+    if (?text && (!?before || before != text)) {
+        MODCORE_Log(id, text);
+    }
+};
+
+// Logs a line as "<id>: <text>", with trace and print (only print reaches the TTY log)
+global MODCORE_Log = function(id, text) {
+    GameSystem.trace(id, ": ", text);
+    print("" + id + ": " + text);
 };
 
 // That mod's status, or null when it has none
@@ -122,7 +135,7 @@ global MODCORE_LoadScripts = function() {
         if (?m.id) {
             local script = "SoundShaper/Mods/" + m.id + ".gm";
             if (FILE_IsExists(script, FILEHELPER_AREA_GAMEDATA)) {
-                GameSystem.trace("mod-core: loading ", script);
+                MODCORE_Log("mod-core", "loading " + script);
                 GameMonkeyScript.loadScript(script);
             }
         }
