@@ -1,4 +1,4 @@
-// SoundShaper server API (the soundshaper-server-api mod).
+// SoundShaper server API (the server-api-client mod).
 //
 // Lets mods post JSON to endpoints of their choosing on the server the game signs in to, through the game's own
 // signed-in connection (so the server knows who is asking from the session). Each post is the game's score record post
@@ -145,7 +145,7 @@ if (!?SERVERAPI) {
             }
             if (!?this.statusText || text != this.statusText) {
                 this.statusText = text;
-                MODCORE_SetStatus("soundshaper-server-api", text);
+                MODCORE_SetStatus("server-api-client", text);
             }
         },
 

@@ -1,4 +1,4 @@
-# SoundShaper-Server-Api
+# Server API Client
 
 A core mod for other mods. It lets them post JSON to endpoints of their choosing on the server the game signs in to, through the game's own signed-in connection, and get the answer back. The server decides what each endpoint means.
 
@@ -7,7 +7,7 @@ A core mod for other mods. It lets them post JSON to endpoints of their choosing
 A mod that uses it lists both core mods in its `mod.json`:
 
 ```json
-"dependencies": ["mod-core", "soundshaper-server-api"]
+"dependencies": ["mod-core", "server-api-client"]
 ```
 
 It ships a script at `SoundShaper/Mods/<its id>.gm`, which [Mod core](../mod-core/README.md) loads when the game starts, so it doesn't need to edit any game file:
@@ -24,7 +24,7 @@ SERVERAPI_OnLogin({
 });
 ```
 
-[Send mod list to server](../server-mod-list) is a complete example.
+[Server API Core](../server-api-core) is a complete example.
 
 | Function | |
 | --- | --- |

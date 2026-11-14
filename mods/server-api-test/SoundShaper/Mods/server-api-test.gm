@@ -1,5 +1,5 @@
-// soundshaper-server-api-test: SELECT, anywhere, asks for an endpoint, then for the JSON to send (the system keyboard, as the search does,
-// with its 26 characters at most), then posts that JSON to that endpoint through soundshaper-server-api (SERVERAPI_Post), which
+// server-api-test: SELECT, anywhere, asks for an endpoint, then for the JSON to send (the system keyboard, as the search does,
+// with its 26 characters at most), then posts that JSON to that endpoint through server-api-client (SERVERAPI_Post), which
 // sends it over the game's own signed-in connection to the server's modded endpoint of that name:
 //   POST <server>/~identity:<player>/~record:%2F~level:custom:<endpoint>.post, with data=<the JSON> as its body
 // It shows as toasts what it sends, then the answer: its JSON when the game hands it on, that it worked when it does
@@ -30,13 +30,13 @@ global APITEST_Shorten = function(text, n) {
 };
 
 global APITEST_Status = function(text) {
-    GameSystem.trace("soundshaper-server-api-test: ", text);
-    MODCORE_SetStatus("soundshaper-server-api-test", text);
+    GameSystem.trace("server-api-test: ", text);
+    MODCORE_SetStatus("server-api-test", text);
 };
 
 // Shows a toast, then calls then() once it is on screen
 global APITEST_Toasted = function(text, then) {
-    TOAST_ShowTitled("SoundShaper-Server-Api-Test", text, 1500, {
+    TOAST_ShowTitled("Server API Test", text, 1500, {
         fadeIn = false,
         then = then,
         onShown = function() {
@@ -48,10 +48,10 @@ global APITEST_Toasted = function(text, then) {
 
 global APITEST_Result = function(result) {
     APITEST_Status(result);
-    TOAST_ShowTitled("SoundShaper-Server-Api-Test", result, 6000);
+    TOAST_ShowTitled("Server API Test", result, 6000);
 };
 
-// Posts json to the endpoint path, through soundshaper-server-api, which queues it, sends it and times it out
+// Posts json to the endpoint path, through server-api-client, which queues it, sends it and times it out
 global APITEST_Send = function(path, json) {
     global APITEST;
     if (!SERVERAPI_IsOnline()) {
@@ -60,16 +60,16 @@ global APITEST_Send = function(path, json) {
     }
     local route = SERVERAPI_Route(path);
     APITEST_Status("Posting to " + route + ": " + json);
-    TOAST_ShowTitled("SoundShaper-Server-Api-Test", "Posting to " + route, 2000);
+    TOAST_ShowTitled("Server API Test", "Posting to " + route, 2000);
     if (!SERVERAPI_Post(path, json, APITEST_OnResponse, path)) {
-        APITEST_Result("soundshaper-server-api would not send it (too many waiting?)");
+        APITEST_Result("server-api-client would not send it (too many waiting?)");
     }
 };
 
-// soundshaper-server-api calls this with the server's answer, or what went wrong
+// server-api-client calls this with the server's answer, or what went wrong
 global APITEST_OnResponse = function(path, response, errCode) {
     // First, so the log shows the answer reached the script (and what it is) before anything is done with it
-    GameSystem.trace("soundshaper-server-api-test: answer to ", path, ": errCode ", errCode, ", ", typeName(response));
+    GameSystem.trace("server-api-test: answer to ", path, ": errCode ", errCode, ", ", typeName(response));
     if (errCode != SERVERAPI_OK) {
         APITEST_Result(path + " failed: " + SERVERAPI_ErrorText(errCode));
         return;
@@ -106,7 +106,7 @@ global APITEST_Ask = function(text, done) {
     APITEST.keyboardDone = done;
     if (!?GameSystem.runProcess("SoundShaper_ApiTestKeyboard")) {
         APITEST_Status("Could not start the keyboard's process");
-        TOAST_ShowTitled("SoundShaper-Server-Api-Test", "Couldn't start the keyboard");
+        TOAST_ShowTitled("Server API Test", "Couldn't start the keyboard");
         APITEST_KeyboardDone(null);
     }
 };

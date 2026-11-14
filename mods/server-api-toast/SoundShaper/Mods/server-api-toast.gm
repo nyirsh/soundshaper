@@ -1,0 +1,42 @@
+// server-api-toast: each time the server answers server-api-core's handshake, shows a toast saying which server the
+// game is connected to, which mods it has updates for, and which mods it doesn't have.
+
+SERVERAPICORE_OnHandshake({
+    execute = function() {
+        local outdated = SERVERAPICORE_GetOutdated();
+        local unknown = SERVERAPICORE_GetUnknown();
+        local outdatedCount = tableCount(outdated);
+        local unknownCount = tableCount(unknown);
+
+        local text = "All mods are up to date";
+        if (outdatedCount > 0) {
+            text = "Updates available for following mods:";
+            for (i = 0; i < outdatedCount; i += 1) {
+                local m = outdated[i];
+                local name = "?";
+                if (?m.name) {
+                    name = "" + m.name;
+                } else if (?m.modId) {
+                    name = "" + m.modId;
+                }
+                if (?m.versionOnServer) {
+                    name = name + " (" + m.versionOnServer + ")";
+                }
+                if (i > 0) {
+                    text = text + ",";
+                }
+                text = text + " " + name;
+            }
+        }
+        if (unknownCount > 0) {
+            text = text + ". Not on the server:";
+            for (i = 0; i < unknownCount; i += 1) {
+                if (i > 0) {
+                    text = text + ",";
+                }
+                text = text + " " + unknown[i];
+            }
+        }
+        TOAST_ShowTitled("Connected to " + SERVERAPICORE_GetServerName(), text, 6000);
+    }
+});

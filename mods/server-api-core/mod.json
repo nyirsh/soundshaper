@@ -1,12 +1,12 @@
 {
-  "name": "SoundShaper-Server-Api",
-  "id": "soundshaper-server-api",
+  "name": "Server API Core",
+  "id": "server-api-core",
   "version": 1,
   "author": "turecross321",
-  "description": "Custom API requests with game server.",
+  "description": "Sends mod list to server and gathers information about the instance.",
   "category": "library",
   "platforms": ["ps3", "psvita", "ps4", "rpcs3", "openegg"],
   "entities": [],
-  "dependencies": ["mod-core"],
+  "dependencies": ["mod-core", "server-api-client"],
   "repositoryUrl": "https://gitlab.com/soundshaper/soundshaper"
 }

@@ -1,0 +1,12 @@
+{
+  "name": "Server API Client",
+  "id": "server-api-client",
+  "version": 1,
+  "author": "turecross321",
+  "description": "Custom API requests with game server.",
+  "category": "library",
+  "platforms": ["ps3", "psvita", "ps4", "rpcs3", "openegg"],
+  "entities": [],
+  "dependencies": ["mod-core"],
+  "repositoryUrl": "https://gitlab.com/soundshaper/soundshaper"
+}
