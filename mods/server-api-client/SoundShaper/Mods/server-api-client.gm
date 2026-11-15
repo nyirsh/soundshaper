@@ -471,14 +471,9 @@ global SERVERAPI_OnServerInfoAnswer = function(callbackData, response, errCode) 
         got = typeName(response) + " " + response;
     }
     SERVERAPI_Log("serverInfo answered: " + got);
-    // The answer itself, or (as servers used to send it) wrapped in serverInformation
     local info = null;
     if (?response && typeName(response) == "table") {
-        if (?response.serverInformation && typeName(response.serverInformation) == "table") {
-            info = response.serverInformation;
-        } else {
-            info = response;
-        }
+        info = response;
     }
     if (!?info || !?info.name) {
         SERVERAPI.setUnsupported("it didn't answer serverInfo with a name");
