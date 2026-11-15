@@ -2,7 +2,9 @@
 
 A core mod for other mods. It lets them post JSON to endpoints of their choosing on the server the game signs in to, through the game's own signed-in connection, and get the answer back. The server decides what each endpoint means.
 
-Each time the game signs in, before anything else is sent, it checks that the server has the API, by asking for its [`serverInfo`](#signing-in), and then tells it which mods are installed. (This used to be the Server API Sync mod, which is part of this one now.)
+Each time the game signs in, the client first checks whether the server supports the API by sending an `isCompatible` request. If the server confirms compatibility, the client sends a `handshake` containing the installed mod list. The handshake response provides server information and mod compatibility information.
+
+All requests after the compatibility check use the game's cloud-save mechanism. The only leaderboard record post made by this mod is the initial `isCompatible` check.
 
 ## For mods
 
@@ -14,7 +16,7 @@ A mod that uses it lists both core mods in its `mod.json`:
 
 It ships a script at `SoundShaper/Mods/<its id>.gm`, which [Mod core](../mod-core/README.md) loads when the game starts, so it doesn't need to edit any game file:
 
-```
+```gm
 SERVERAPI_OnLogin({
     execute = function() {
         SERVERAPI_Post("scores", { best = 42 }, function(callbackData, response, errCode) {
@@ -26,105 +28,139 @@ SERVERAPI_OnLogin({
 });
 ```
 
-[Server API Toast](../server-api-toast) is a complete example: it shows what serverInfo and the mod list found.
+[Server API Toast](../server-api-toast) is a complete example: it shows the connected server and the mod compatibility information returned by the handshake.
 
-| Function | |
-| --- | --- |
-| `SERVERAPI_Post(endpoint, data, callback, callbackData)` | Posts `data` to `endpoint` (text of letters, digits, `-`, `_` and `.`, e.g. `"scores"`). `data` is a table (sent as JSON), a string of JSON, or `null`, of at most 1 MB of JSON (`SERVERAPI_MAX_POST`; see [Big posts](#big-posts)). With no JSON in it (`null`, `{}` or `[]`), it sends `{"client":"server-api-client","version":4}` instead (`SERVERAPI_EMPTY_BODY`): the game hands on an empty answer to a post of just `{}`. Posts wait until the game is signed in, and are sent one at a time, in order. `callback(callbackData, response, errCode)` is optional. Returns `false` (and never calls back) if the post is refused: no endpoint, more than 1 MB of JSON, too many waiting (64), or a server without the API. |
-| `SERVERAPI_OnLogin(handler)` | Calls `handler.execute()` each time the game signs in to a server that has the API, once it has answered `serverInfo` and the mod list. If it already has, it calls it straight away too. |
-| `SERVERAPI_OnUnsupported(handler)` | Calls `handler.execute(why)` each time the game signs in to a server that doesn't have the API, once that's found out (`why` is text, e.g. `"network error 404"`). If it already has, it calls it straight away too. |
-| `SERVERAPI_IsOnline()` | Whether the game is signed in. |
-| `SERVERAPI_IsAvailable()` | Whether it is, and the server has the API (it answered `serverInfo`). |
-| `SERVERAPI_GetServer()` | `serverInfo`'s answer (`name`, `description`, `sourceUrl`, `websiteUrl`, `gameUrl`, `largePosts`), or `null` when there is none. |
-| `SERVERAPI_GetUnsupportedWhy()` | Why the server counts as not having the API, or `null` when it has it (or hasn't been checked yet). |
-| `SERVERAPI_GetServerName()` | Its name, or `"the server"` when there is none. |
-| `SERVERAPI_GetOutdated()` | The mod list's `outdatedMods` (`id`, `modId`, `name`, `versionOnServer`), from 0: the installed mods the server has newer versions of. |
-| `SERVERAPI_GetUnknown()` | The mod list's `unknownModIds`, from 0: the installed mods the server doesn't have. |
-| `SERVERAPI_TakesLargePosts()` | Whether the server takes big posts as cloud saves (it says so in `serverInfo`). |
-| `SERVERAPI_Route(endpoint)` | The route a small post to `endpoint` goes to, from the server's root, e.g. `/~identity:<player>/~record:%2F~level:custom:serverInfo.post`, for logs and toasts. |
-| `SERVERAPI_ErrorText(errCode)` | An `errCode` in words, e.g. for a mod's own status. |
+| Function                                                 |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| -------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SERVERAPI_Post(endpoint, data, callback, callbackData)` | Posts `data` to `endpoint` (text of letters, digits, `-`, `_` and `.`, e.g. `"scores"`). `data` is a table (sent as JSON), a string of JSON, or `null`, of at most 1 MB of JSON (`SERVERAPI_MAX_POST`). With no JSON in it (`null`, `{}` or `[]`), it sends `{"client":"server-api-client","version":4}` instead (`SERVERAPI_EMPTY_BODY`). The game hands on an empty answer to a post of just `{}`. Posts wait until the game is signed in and the API is available, and are sent one at a time, in order. All posts use the cloud-save mechanism. `callback(callbackData, response, errCode)` is optional. Returns `false` (and never calls back) if the post is refused: no endpoint, more than 1 MB of JSON, too many waiting (64), or the server is not available. |
+| `SERVERAPI_OnLogin(handler)`                             | Calls `handler.execute()` each time the game signs in to a server that supports the API, after the handshake has answered. If it already has, it calls it straight away too.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `SERVERAPI_OnUnsupported(handler)`                       | Calls `handler.execute(why)` each time the game signs in to a server that does not support the API, once that's found out (`why` is text, e.g. `"network error 404"`). If it already has, it calls it straight away too.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `SERVERAPI_IsOnline()`                                   | Whether the game is signed in.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `SERVERAPI_IsAvailable()`                                | Whether it is signed in and the server has passed the compatibility check.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `SERVERAPI_GetServer()`                                  | The full handshake response, or `null` when there is none. Server information is in its `serverInformation` member; mod compatibility information is in `unknownModIds` and `outdatedMods`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `SERVERAPI_GetUnsupportedWhy()`                          | Why the server counts as not having the API, or `null` when it has it (or hasn't been checked yet).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `SERVERAPI_GetServerName()`                              | The server's name from `serverInformation.name`, or `"the server"` when there is none.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `SERVERAPI_GetOutdated()`                                | The handshake response's `outdatedMods` list, from 0. Each entry contains `id`, `modId`, `name` and `versionOnServer`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `SERVERAPI_GetUnknown()`                                 | The handshake response's `unknownModIds` list, from 0: the installed mods the server doesn't have.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `SERVERAPI_TakesLargePosts()`                            | Legacy compatibility helper. Returns true while the API is available. All API posts now use cloud saves, regardless of size.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `SERVERAPI_Route(endpoint)`                              | The route a post to `endpoint` goes to, for logs and toasts.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `SERVERAPI_ErrorText(errCode)`                           | An `errCode` in words, e.g. for a mod's own status.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 
 `errCode` is `SERVERAPI_OK` (0), or one of these:
 
-- `SERVERAPI_ERROR_UNSUPPORTED`: the server doesn't have the API (it didn't answer `serverInfo`). Posts waiting when that's found out fail with it; posts made after that, until the game signs in again, are refused (`SERVERAPI_Post` returns `false`).
+- `SERVERAPI_ERROR_UNSUPPORTED`: the server doesn't support the API (the compatibility check did not succeed). Posts waiting when that's found out fail with it; posts made after that, until the game signs in again, are refused (`SERVERAPI_Post` returns `false`).
 - `SERVERAPI_ERROR_TIMEOUT`: no answer within 30 s.
 - `SERVERAPI_ERROR_SEND`: the game wouldn't send it.
 - `SERVERAPI_ERROR_OFFLINE`: the game signed out while it was being sent. Posts still waiting are kept for the next sign-in.
 - Any other non-zero value is the game's own network error, e.g. when the server has no such endpoint.
 
-The answer's booleans: a small post's answer comes without them (the game drops them), and a big post's has them as `1` and `0`. Servers should answer with numbers instead.
+The answer's booleans are represented as `1` and `0` when parsed into GameMonkey tables.
 
 Don't put together text bigger than about 64 KB with `+` in a script: that overflows the game's stack and crashes it. Build big text with `STRINGSTREAM_Create`, `STRINGSTREAM_Append` and `STRINGSTREAM_GetString` (then `STRINGSTREAM_Delete`), or as a table that `SERVERAPI_Post` turns into JSON.
 
-Its status in the Mods list says how it's doing: "Not signed in", "Checking the server", "The server doesn't have the API (why)", or "Connected to <name>" (with how many mods have updates, how many the server doesn't have, how many posts are waiting, and the last failure if there was one). It logs each post (how big, which way it went, its parts, its answer or what went wrong) with `print` as well as `GameSystem.trace`, so RPCS3's `TTY.log` shows it.
-
-### Big posts
-
-The game's score post, which posts go as, cuts its body off at about 2000 bytes. So a post of 1000 bytes of JSON or more (`SERVERAPI_LARGE_FROM`) goes as the game's cloud save instead, which carries it in one post and hands the whole answer back.
-
-A post is at most 1 MB of JSON (`SERVERAPI_MAX_POST`, 1048576 bytes); `SERVERAPI_Post` refuses a bigger one. 1 MB went through whole, in about 150 ms to a server on the same machine. 2 MB reached the server whole too, but the game ran out of heap before it could hand the answer on: while a post is out it's in memory several times over (the mod's data, its JSON, the cloud save it's wrapped in, and the game's own copy), and the callback got no answer. Send more than 1 MB as several posts. That's only done when the server says it takes them, in `serverInfo`: any other server would keep the post as the player's cloud save. To a server that doesn't, a big post goes as several score posts, in parts, which works with any server that has the API, a round trip per 1800 characters.
+Its status in the Mods list says how it's doing: "Not signed in", "Checking the server", "The server doesn't have the API (why)", or "Connected to \<name>" (with how many mods have updates, how many the server doesn't have, how many posts are waiting, and the last failure if there was one). It logs each post (how big, its route, its answer or what went wrong) with `print` as well as `GameSystem.trace`, so RPCS3's `TTY.log` shows it.
 
 ## For servers
 
-### Small posts
+### Request transport
 
-A small post is the game's leaderboard record post (`Watermelon_Record_Post`, the one it posts level scores with), so it comes with the player's session like the game's other requests. The record id is `custom:<endpoint>`, which the game puts under `/~level:`:
+The client uses two game networking mechanisms:
 
-```
-POST <the game's base URL>/~identity:<player id>/~record:%2F~level:custom:<endpoint>.post
-```
+- The initial `isCompatible` check is a leaderboard record post (`Watermelon_Record_Post`).
+- Every other request, including `handshake` and all subsequent API requests, uses the cloud-save mechanism (`Watermelon_PostCloudSave`).
 
-So `SERVERAPI_Post("modlist", ...)` arrives as `POST .../~identity:<player id>/~record:%2F~level:custom:modlist.post`. The `custom:` prefix keeps these apart from real level ids. Check that `<player id>` is the signed-in player's, as the score route does.
-
-The body is a form, as the game sends scores: `data=<the JSON, URL-encoded>`. Only what a form gives a meaning to (`%`, `&`, `+`, `=`, `#`), spaces, control characters and non-ASCII bytes are escaped; JSON's quotes, brackets and other punctuation come as they are, so decode it with a form decoder (or `Uri.UnescapeDataString`, after turning `+` into spaces), not by expecting every character escaped.
-
-The game cuts a score's body off at about 2000 bytes, so URL-encoded JSON longer than 1800 characters (`SERVERAPI_PART_SIZE`) is sent in parts, one post each, in order, to the same route: `transfer=<id>&part=<from 0>&parts=<how many>&data=<this part of the URL-encoded JSON>`. A part never cuts through a `%XX` escape, but it can cut through a UTF-8 character, so join the parts' `data` as they came (still encoded) and decode the whole. Answer each part before the last with any success (`{}`); the answer to the last one is what the mod's callback gets. `part=0` starts a transfer over. `transfer` is unique within a game session only. (A server that takes big posts never gets these: everything long, the mod list too, comes to it as a cloud save.)
-
-Answer with whatever JSON the endpoint should return; the mod's callback gets it as a table, without its booleans (the game drops them), so use `1` and `0`.
+The cloud-save requests include the player's signed-in session. The server should identify the API requests by their `soundshaper` member, rather than treating them as ordinary cloud saves.
 
 ### Signing in
 
-Each time the game signs in, before anything else is sent, it posts two things to the server.
-
-First, a small post to the `serverInfo` endpoint, of just `{"client":"server-api-client","version":4}`, to check that the server has the API. It needs no session (let anyone post to it); a server with the API answers with what it is:
+Each time the game signs in, the client first sends a small post to the `isCompatible` endpoint, with this body:
 
 ```json
-{ "name": "...", "description": "...", "sourceUrl": "...", "websiteUrl": "...", "gameUrl": "...", "largePosts": 1 }
+{ "client": "server-api-client", "version": 4 }
 ```
 
-An answer without a `name` (or none, or an error, such as a server without the endpoint answering 404) means the server doesn't have the API, and nothing more goes to it until the game signs in again.
+This is the only leaderboard record post made by the client. It uses the game's record-post route, with the endpoint as the custom level identifier:
 
-Then, to the `mods` endpoint, the installed mods: SoundShaper's `mods.json` as it is, every field of each mod. To a server that [takes big posts](#big-posts) (as `serverInfo` just said) that comes as a cloud save; to any other, as score posts [in parts](#small-posts) when it's long. Shortened here:
+```text
+POST <the game's base URL>/~identity:<player id>/~record:%2F~level:custom:isCompatible.post
+```
+
+The server must allow this compatibility check without requiring an authenticated player session. A server that supports the API should answer with a JSON object containing:
 
 ```json
-{ "generated_by": "SoundShaper 1.41", "mods": [ { "id": "mod-core", "name": "Mod Core", "version": 3, ... }, { "id": "toast", "version": 1, ... } ] }
+{ "compatible": 1 }
 ```
 
-Keep the list on the session, and answer with which of those mods you don't have, and which you have newer versions of:
+Only a response table with `compatible` equal to `1` counts as compatible. If the request cannot be sent, times out, fails, or returns anything else, the client marks the server as unsupported and sends no further API requests during that sign-in.
+
+Once compatibility is confirmed, the client sends exactly one `handshake` request using the cloud-save mechanism. Its data is the installed mods list: SoundShaper's `mods.json` as it is, including every field of each mod. For example:
 
 ```json
 {
-  "unknownModIds": ["api-test"],
-  "outdatedMods": [ { "id": "<the server's id for it>", "modId": "mod-core", "name": "Mod core", "versionOnServer": 4 } ]
+  "generated_by": "SoundShaper 1.41",
+  "mods": [
+    { "id": "mod-core", "name": "Mod Core", "version": 3 },
+    { "id": "toast", "version": 1 }
+  ]
 }
 ```
 
-Nothing else is sent until both are answered. If the mod list fails, the server still counts as having the API (it answered `serverInfo`), just with no outdated or unknown mods.
+The server should retain the list for the player's session and answer the handshake with server information and mod compatibility information:
 
-### Big posts
-
-A server that takes big posts says so in its `serverInfo`: `{ ..., "largePosts": 1 }` (a number, as the answer's booleans don't reach the mod). Then posts of 1000 bytes of JSON or more come as the game's cloud save post (`Watermelon_PostCloudSave`), with the player's session too:
-
+```json
+{
+  "serverInformation": {
+    "name": "Sound Shapes",
+    "description": "This is a custom server",
+    "sourceUrl": "https://gitlab.com/soundshaper/soundshapesserver.git",
+    "websiteUrl": "http://127.0.0.1:8080",
+    "gameUrl": ""
+  },
+  "unknownModIds": ["api-test"],
+  "outdatedMods": [
+    {
+      "id": "<the server's id for it>",
+      "modId": "mod-core",
+      "name": "Mod core",
+      "versionOnServer": 4
+    }
+  ]
+}
 ```
+
+The response members mean:
+
+- `serverInformation`: information about the server. The client uses `serverInformation.name` for the server name.
+- `unknownModIds`: installed mod IDs that the server does not have.
+- `outdatedMods`: installed mods for which the server has a newer version. Each entry has the server's `id`, the mod's `modId` and `name`, and the server's `versionOnServer`.
+
+The handshake response is retained by the client and exposed through `SERVERAPI_GetServer()`. The two mod lists are exposed through `SERVERAPI_GetUnknown()` and `SERVERAPI_GetOutdated()`.
+
+### API requests
+
+After the handshake, every API request uses the cloud-save mechanism (`Watermelon_PostCloudSave`), regardless of the request's size.
+
+The request is sent to:
+
+```text
 POST <the game's base URL>/~identity:<player id>/~content:progress.put
 ```
 
-The body is a multipart form, as the game sends cloud saves, whose `file` field is the post, as it was put together, not encoded:
+The body is a multipart form, as the game sends cloud saves. Its `file` field contains the request data:
 
 ```json
-{ "soundshaper": { "endpoint": "<endpoint>", "data": <the JSON> } }
+{
+  "soundshaper": {
+    "endpoint": "<endpoint>",
+    "data": "<the endpoint's JSON data>"
+  }
+}
 ```
 
-Tell these apart from real cloud saves by that one `soundshaper` member, and answer them as the endpoint would answer a small post, instead of keeping them. The mod's callback gets the answer's text, parsed (with `JSON2GameMonkey`: booleans as `1` and `0`).
+The server should identify these requests by the `soundshaper` member and dispatch them to the specified endpoint. They are API requests, not cloud saves to store as player progress.
+
+Answer with whatever JSON the endpoint should return. The mod's callback gets the answer parsed as a GameMonkey table (or `null` if there is no answer). Booleans are represented as `1` and `0`.
+
+There is no longer a small-post/large-post distinction, no `largePosts` capability flag, and no multipart transfer protocol for splitting API requests into multiple leaderboard posts. The server receives API requests through cloud saves after the initial compatibility check.
 
 The engine's own `HttpManager` can't be used instead: on the retail Vita, `HttpManager.createGetRequest()` freezes the game.

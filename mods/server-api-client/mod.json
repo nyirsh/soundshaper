@@ -1,13 +1,13 @@
 {
   "name": "Server API Client",
   "id": "server-api-client",
-  "version": 4,
+  "version": 5,
   "author": "turecross321",
   "description": "Custom API requests with game server. Each time you sign in, checks that the server has the API and tells it which mods you have.",
   "category": "library",
   "platforms": ["ps3", "psvita", "ps4", "rpcs3", "openegg"],
   "entities": [],
   "dependencies": ["mod-core"],
-  "changelog": "Signing in now takes two posts. First serverInfo, a small post that only checks the server has the API (it replaces the handshake: the server answers it without a session, with its name, description and the rest at the top level). Then the new mods endpoint gets all of mods.json, every field of each mod, not just ids and versions; it goes as a cloud save to a server that takes them. SERVERAPI_GetOutdated and SERVERAPI_GetUnknown come from the mods answer now, and SERVERAPI_OnLogin handlers run once both are answered. If the mod list fails, the server still counts as having the API. New for mods: SERVERAPI_OnUnsupported(handler), called when the server doesn't have the API, and SERVERAPI_GetUnsupportedWhy(). A post with no JSON in it (null, {} or []) sends {\"client\":\"server-api-client\",\"version\":4} instead, as the game hands on an empty answer to a post of just {}. Needs a server with the serverInfo and mods endpoints.",
+  "changelog": "Change initial calls to 'isCompatible' and 'handshake'. This was required because the leaderboard post API sucks and couldn't get all data.",
   "repositoryUrl": "https://gitlab.com/soundshaper/soundshaper"
 }
