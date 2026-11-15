@@ -1,6 +1,6 @@
 // server-api-toast: each time the game signs in to a server with the API (once server-api-client's serverInfo and
-// mod list are answered), shows a toast saying which server the game is connected to, which mods it has updates for, and
-// which mods it doesn't have.
+// mod list are answered), shows a toast saying which server the game is connected to, which mods it has updates for,
+// and which mods it doesn't have. Signed in to a server without the API, shows a toast saying it is incompatible.
 
 SERVERAPI_OnLogin({
     execute = function() {
@@ -39,5 +39,15 @@ SERVERAPI_OnLogin({
             }
         }
         TOAST_ShowTitled("Connected to " + SERVERAPI_GetServerName(), text, 6000);
+    }
+});
+
+SERVERAPI_OnUnsupported({
+    execute = function(why) {
+        local text = "This server doesn't support server mods";
+        if (?why) {
+            text = text + " (" + why + ")";
+        }
+        TOAST_ShowTitled("Incompatible server", text, 6000);
     }
 });

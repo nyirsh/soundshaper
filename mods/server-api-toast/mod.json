@@ -3,11 +3,11 @@
   "id": "server-api-toast",
   "version": 3,
   "author": "turecross321",
-  "description": "Shows which server you're connected to when you sign in, and which of your mods have updates on it.",
+  "description": "Shows which server you're connected to when you sign in, and which of your mods have updates on it, or that the server is incompatible.",
   "category": "online",
   "platforms": ["ps3", "psvita", "ps4", "rpcs3", "openegg"],
   "entities": [],
   "dependencies": ["mod-core", "server-api-client", "toast"],
-  "changelog": "Needs Server API Client 4 or later: it shows what the server says about your mods once it has the whole list.",
+  "changelog": "Needs Server API Client 4 or later: it shows what the server says about your mods once it has the whole list. Signing in to a server without the API shows an Incompatible server toast.",
   "repositoryUrl": "https://gitlab.com/soundshaper/soundshaper"
 }

@@ -7,8 +7,8 @@
 // Each time the game signs in, before anything else is sent, it posts two things to the server:
 // 1. "serverInfo", a small post of {}, which checks the server has the API. A server with it answers with what it is
 //    (it needs no session, so it can answer anyone):
-//      { "serverInformation": { "name", "description", "sourceUrl", "websiteUrl", "gameUrl", "largePosts" } }
-//    A server that doesn't answer like that (any server without the API) is left alone until the next sign-in: posts
+//      { "name", "description", "sourceUrl", "websiteUrl", "gameUrl", "largePosts" }
+//    A server that doesn't answer like that (with a name) (any server without the API) is left alone until the next sign-in: posts
 //    to it fail with SERVERAPI_ERROR_UNSUPPORTED.
 // 2. "mods", the installed mods (SoundShaper's mods.json, as it is: { "generated_by", "mods": [ ... ] }), as a cloud
 //    save to a server with largePosts (in parts to any other). The server keeps the list on the session and answers
@@ -42,9 +42,13 @@
 //       there is none; errCode 0 when it worked. Returns false (and never calls back) when the post is refused.
 //   SERVERAPI_OnLogin(handler)      handler.execute() each time the game signs in to a server with the API (after
 //                                   serverInfo and the mod list); if it is already, straight away too
+//   SERVERAPI_OnUnsupported(handler) handler.execute(why) each time the game signs in to a server without the API
+//                                   (once that is found out; why is text); if it is already, straight away too
 //   SERVERAPI_IsOnline()            signed in
 //   SERVERAPI_IsAvailable()         signed in, and the server has the API (serverInfo and the mod list were answered)
-//   SERVERAPI_GetServer()           serverInfo's serverInformation, or null when there is none
+//   SERVERAPI_GetServer()           serverInfo's answer, or null when there is none
+//   SERVERAPI_GetUnsupportedWhy()   why the server counts as not having the API, or null when it has it (or isn't
+//                                   checked yet)
 //   SERVERAPI_GetServerName()       its name, or "the server" when there is none
 //   SERVERAPI_GetOutdated()         the mod list's outdatedMods, from 0 (empty when there are none)
 //   SERVERAPI_GetUnknown()          the mod list's unknownModIds, from 0 (empty when there are none)
@@ -91,7 +95,7 @@ if (!?SERVERAPI) {
         online = false,
         serverState = SERVERAPI_SERVER_NONE,
         unsupportedWhy = null,   // why the server counts as not having the API
-        server = null,           // serverInfo's serverInformation
+        server = null,           // serverInfo's answer
         outdated = {},
         unknown = {},
         largePosts = false,      // the server takes big posts as cloud saves
@@ -107,6 +111,8 @@ if (!?SERVERAPI) {
 
         loginHandlers = {},
         loginHandlerCount = 0,
+        unsupportedHandlers = {},
+        unsupportedHandlerCount = 0,
 
         statusText = null,       // what the Mods list shows (mod-core's status), as last set
         lastError = null,        // what went wrong with the last post that failed, if one did
@@ -210,6 +216,9 @@ if (!?SERVERAPI) {
             this.unsupportedWhy = why;
             SERVERAPI_Log("the server doesn't have the API (" + why + "): " + this.queued() + " post(s) waiting fail");
             this.failQueued(SERVERAPI_ERROR_UNSUPPORTED);
+            for (i = 0; i < this.unsupportedHandlerCount; i += 1) {
+                this.unsupportedHandlers[i].execute(why);
+            }
         },
 
         // Sends a post: a big one as a cloud save, to a server that takes them; any other as record posts, its JSON
@@ -440,7 +449,8 @@ global SERVERAPI_ModListData = function() {
     return { mods = {} };
 };
 
-// The server's answer to serverInfo: with serverInformation, it has the API, and the mod list goes next
+// The server's answer to serverInfo: what it is, with at least a name, from a server with the API. The mod list goes
+// next
 global SERVERAPI_OnServerInfoAnswer = function(callbackData, response, errCode) {
     global SERVERAPI;
     if (!SERVERAPI.online) {
@@ -450,13 +460,12 @@ global SERVERAPI_OnServerInfoAnswer = function(callbackData, response, errCode) 
         SERVERAPI.setUnsupported(SERVERAPI_ErrorText(errCode));
         return;
     }
-    if (!?response || typeName(response) != "table" || !?response.serverInformation
-        || typeName(response.serverInformation) != "table") {
+    if (!?response || typeName(response) != "table" || !?response.name) {
         SERVERAPI.setUnsupported("it didn't answer serverInfo");
         return;
     }
 
-    SERVERAPI.server = response.serverInformation;
+    SERVERAPI.server = response;
     // Big posts go as cloud saves only when the server says so, as any other would keep them as the player's save.
     // A number, as a record post's answer comes without its booleans
     SERVERAPI.largePosts = ?SERVERAPI.server.largePosts && SERVERAPI.server.largePosts == 1;
@@ -644,6 +653,28 @@ global SERVERAPI_OnLogin = function(handler) {
         handler.execute(); // already signed in to it: it has not missed it
     }
     return true;
+};
+
+global SERVERAPI_OnUnsupported = function(handler) {
+    global SERVERAPI;
+    if (!?handler || !?handler.execute) {
+        SERVERAPI_Log("SERVERAPI_OnUnsupported: the handler needs an execute function");
+        return false;
+    }
+    SERVERAPI.unsupportedHandlers[SERVERAPI.unsupportedHandlerCount] = handler;
+    SERVERAPI.unsupportedHandlerCount += 1;
+    if (SERVERAPI.serverState == SERVERAPI_SERVER_UNSUPPORTED) {
+        handler.execute(SERVERAPI.unsupportedWhy); // already found out: it has not missed it
+    }
+    return true;
+};
+
+global SERVERAPI_GetUnsupportedWhy = function() {
+    global SERVERAPI;
+    if (SERVERAPI.serverState == SERVERAPI_SERVER_UNSUPPORTED) {
+        return SERVERAPI.unsupportedWhy;
+    }
+    return null;
 };
 
 global SERVERAPI_IsOnline = function() {

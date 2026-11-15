@@ -32,9 +32,11 @@ SERVERAPI_OnLogin({
 | --- | --- |
 | `SERVERAPI_Post(endpoint, data, callback, callbackData)` | Posts `data` to `endpoint` (text of letters, digits, `-`, `_` and `.`, e.g. `"scores"`). `data` is a table (sent as JSON), a string of JSON, or `null`, of at most 1 MB of JSON (`SERVERAPI_MAX_POST`; see [Big posts](#big-posts)). Posts wait until the game is signed in, and are sent one at a time, in order. `callback(callbackData, response, errCode)` is optional. Returns `false` (and never calls back) if the post is refused: no endpoint, more than 1 MB of JSON, too many waiting (64), or a server without the API. |
 | `SERVERAPI_OnLogin(handler)` | Calls `handler.execute()` each time the game signs in to a server that has the API, once it has answered `serverInfo` and the mod list. If it already has, it calls it straight away too. |
+| `SERVERAPI_OnUnsupported(handler)` | Calls `handler.execute(why)` each time the game signs in to a server that doesn't have the API, once that's found out (`why` is text, e.g. `"network error 404"`). If it already has, it calls it straight away too. |
 | `SERVERAPI_IsOnline()` | Whether the game is signed in. |
 | `SERVERAPI_IsAvailable()` | Whether it is, and the server has the API (it answered `serverInfo`). |
-| `SERVERAPI_GetServer()` | `serverInfo`'s `serverInformation` (`name`, `description`, `sourceUrl`, `websiteUrl`, `gameUrl`, `largePosts`), or `null` when there is none. |
+| `SERVERAPI_GetServer()` | `serverInfo`'s answer (`name`, `description`, `sourceUrl`, `websiteUrl`, `gameUrl`, `largePosts`), or `null` when there is none. |
+| `SERVERAPI_GetUnsupportedWhy()` | Why the server counts as not having the API, or `null` when it has it (or hasn't been checked yet). |
 | `SERVERAPI_GetServerName()` | Its name, or `"the server"` when there is none. |
 | `SERVERAPI_GetOutdated()` | The mod list's `outdatedMods` (`id`, `modId`, `name`, `versionOnServer`), from 0: the installed mods the server has newer versions of. |
 | `SERVERAPI_GetUnknown()` | The mod list's `unknownModIds`, from 0: the installed mods the server doesn't have. |
@@ -87,10 +89,10 @@ Each time the game signs in, before anything else is sent, it posts two things t
 First, a small post to the `serverInfo` endpoint, of just `{}`, to check that the server has the API. It needs no session (let anyone post to it); a server with the API answers with what it is:
 
 ```json
-{ "serverInformation": { "name": "...", "description": "...", "sourceUrl": "...", "websiteUrl": "...", "gameUrl": "...", "largePosts": 1 } }
+{ "name": "...", "description": "...", "sourceUrl": "...", "websiteUrl": "...", "gameUrl": "...", "largePosts": 1 }
 ```
 
-An answer without `serverInformation` (or none, or an error, such as a server without the endpoint answering 404) means the server doesn't have the API, and nothing more goes to it until the game signs in again.
+An answer without a `name` (or none, or an error, such as a server without the endpoint answering 404) means the server doesn't have the API, and nothing more goes to it until the game signs in again.
 
 Then, to the `mods` endpoint, the installed mods: SoundShaper's `mods.json` as it is, every field of each mod. To a server that [takes big posts](#big-posts) (as `serverInfo` just said) that comes as a cloud save; to any other, as score posts [in parts](#small-posts) when it's long. Shortened here:
 
@@ -111,7 +113,7 @@ Nothing else is sent until both are answered. If the mod list fails, the server 
 
 ### Big posts
 
-A server that takes big posts says so in its `serverInfo`: `"serverInformation": { ..., "largePosts": 1 }` (a number, as the answer's booleans don't reach the mod). Then posts of 1000 bytes of JSON or more come as the game's cloud save post (`Watermelon_PostCloudSave`), with the player's session too:
+A server that takes big posts says so in its `serverInfo`: `{ ..., "largePosts": 1 }` (a number, as the answer's booleans don't reach the mod). Then posts of 1000 bytes of JSON or more come as the game's cloud save post (`Watermelon_PostCloudSave`), with the player's session too:
 
 ```
 POST <the game's base URL>/~identity:<player id>/~content:progress.put
