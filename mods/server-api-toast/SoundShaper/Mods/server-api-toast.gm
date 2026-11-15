@@ -1,6 +1,6 @@
-// server-api-toast: each time the game signs in to a server with the API (once server-api-client's handshake is
-// answered), shows a toast saying which server the game is connected to, which mods it has updates for, and which mods
-// it doesn't have.
+// server-api-toast: each time the game signs in to a server with the API (once server-api-client's serverInfo and
+// mod list are answered), shows a toast saying which server the game is connected to, which mods it has updates for, and
+// which mods it doesn't have.
 
 SERVERAPI_OnLogin({
     execute = function() {

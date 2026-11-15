@@ -4,15 +4,18 @@
 // signed-in connection (so the server knows who is asking from the session). The server decides what each endpoint
 // means.
 //
-// Each time the game signs in, before anything else is sent, it shakes hands with the server: it posts the installed
-// mods (from SoundShaper's mods.json, each mod's id and version only: { "generated_by", "mods": [ { "id", "version" } ] })
-// to the "handshake" endpoint. A server with the API keeps the list on the session and answers with what it is and which
-// of the mods it has newer versions of:
-//   { "serverInformation": { "name", "description", "sourceUrl", "websiteUrl", "gameUrl", "largePosts" },
-//     "unknownModIds": [ mod ids the server doesn't have ],
-//     "outdatedMods": [ { "id", "modId", "name", "versionOnServer" } ] }
-// Then mods' posts are sent, and their SERVERAPI_OnLogin handlers called. A server that doesn't answer like that (any
-// server without the API) is left alone until the next sign-in: posts to it fail with SERVERAPI_ERROR_UNSUPPORTED.
+// Each time the game signs in, before anything else is sent, it posts two things to the server:
+// 1. "serverInfo", a small post of {}, which checks the server has the API. A server with it answers with what it is
+//    (it needs no session, so it can answer anyone):
+//      { "serverInformation": { "name", "description", "sourceUrl", "websiteUrl", "gameUrl", "largePosts" } }
+//    A server that doesn't answer like that (any server without the API) is left alone until the next sign-in: posts
+//    to it fail with SERVERAPI_ERROR_UNSUPPORTED.
+// 2. "mods", the installed mods (SoundShaper's mods.json, as it is: { "generated_by", "mods": [ ... ] }), as a cloud
+//    save to a server with largePosts (in parts to any other). The server keeps the list on the session and answers
+//    with which of the mods it doesn't have, and which it has newer versions of:
+//      { "unknownModIds": [ mod ids ], "outdatedMods": [ { "id", "modId", "name", "versionOnServer" } ] }
+//    If this one fails, the server still counts as having the API, just with nothing known about the mods.
+// Then mods' posts are sent, and their SERVERAPI_OnLogin handlers called.
 //
 // A post goes one of two ways:
 // - Small ones (and all of them to a server without largePosts): the game's score record post
@@ -22,7 +25,7 @@
 //   The game cuts this body off at about 2000 bytes, so longer JSON goes in parts, one post each, in order:
 //     body: transfer=<id>&part=<from 0>&parts=<how many>&data=<that part of the URL-encoded JSON>
 //   The game hands the answer on as a table, without its booleans.
-// - Big ones, to a server whose handshake says largePosts: 1: the game's cloud save post (Watermelon_PostCloudSave),
+// - Big ones, to a server whose serverInfo says largePosts: 1: the game's cloud save post (Watermelon_PostCloudSave),
 //   which carries megabytes in one post and hands the answer back as its text:
 //     POST <server>/~identity:<player>/~content:progress.put
 //     multipart form, file: { "soundshaper": { "endpoint": "<endpoint>", "data": <the JSON> } }
@@ -37,14 +40,14 @@
 //       once the game is signed in to a server with the API.
 //       callback(callbackData, response, errCode), optional: response is the server's answer as a table, or null when
 //       there is none; errCode 0 when it worked. Returns false (and never calls back) when the post is refused.
-//   SERVERAPI_OnLogin(handler)      handler.execute() each time the game signs in to a server with the API (after the
-//                                   handshake); if it is already, straight away too
+//   SERVERAPI_OnLogin(handler)      handler.execute() each time the game signs in to a server with the API (after
+//                                   serverInfo and the mod list); if it is already, straight away too
 //   SERVERAPI_IsOnline()            signed in
-//   SERVERAPI_IsAvailable()         signed in, and the server has the API (the handshake was answered)
-//   SERVERAPI_GetServer()           the handshake's serverInformation, or null when there is none
+//   SERVERAPI_IsAvailable()         signed in, and the server has the API (serverInfo and the mod list were answered)
+//   SERVERAPI_GetServer()           serverInfo's serverInformation, or null when there is none
 //   SERVERAPI_GetServerName()       its name, or "the server" when there is none
-//   SERVERAPI_GetOutdated()         the handshake's outdatedMods, from 0 (empty when there are none)
-//   SERVERAPI_GetUnknown()          the handshake's unknownModIds, from 0 (empty when there are none)
+//   SERVERAPI_GetOutdated()         the mod list's outdatedMods, from 0 (empty when there are none)
+//   SERVERAPI_GetUnknown()          the mod list's unknownModIds, from 0 (empty when there are none)
 //   SERVERAPI_TakesLargePosts()     whether the server takes big posts as cloud saves
 //   SERVERAPI_Route(endpoint)       the route a small post to endpoint goes to, from the server's root, for showing
 //   SERVERAPI_ErrorText(errCode)    an errCode in words
@@ -70,15 +73,15 @@ global SERVERAPI_MAX_POST = 1048576;     // the most JSON one post may be (1 MB)
 
 // errCode values of the API's own; any other non-zero one is the game's network error
 global SERVERAPI_OK = 0;
-global SERVERAPI_ERROR_UNSUPPORTED = -1001;  // the server doesn't have the API (it didn't answer the handshake)
+global SERVERAPI_ERROR_UNSUPPORTED = -1001;  // the server doesn't have the API (it didn't answer serverInfo)
 global SERVERAPI_ERROR_TIMEOUT = -1003;      // no answer in time
 global SERVERAPI_ERROR_SEND = -1004;         // the game would not send it
 global SERVERAPI_ERROR_OFFLINE = -1005;      // signed out while it was being sent
 
-// Where the handshake is at, for this sign-in
+// Where checking the server is at, for this sign-in
 global SERVERAPI_SERVER_NONE = 0;            // not signed in
-global SERVERAPI_SERVER_CHECKING = 1;        // the handshake is out
-global SERVERAPI_SERVER_AVAILABLE = 2;       // the server answered it: it has the API
+global SERVERAPI_SERVER_CHECKING = 1;        // serverInfo, or then the mod list, is out
+global SERVERAPI_SERVER_AVAILABLE = 2;       // the server answered both: it has the API
 global SERVERAPI_SERVER_UNSUPPORTED = 3;     // it didn't
 
 global SERVERAPI;
@@ -88,15 +91,16 @@ if (!?SERVERAPI) {
         online = false,
         serverState = SERVERAPI_SERVER_NONE,
         unsupportedWhy = null,   // why the server counts as not having the API
-        server = null,           // the handshake's serverInformation
+        server = null,           // serverInfo's serverInformation
         outdated = {},
         unknown = {},
         largePosts = false,      // the server takes big posts as cloud saves
+        sendingMods = false,     // serverInfo was answered, and the mod list is out
 
         queue = {},              // posts, from head to tail - 1
         head = 0,
         tail = 0,
-        current = null,          // the post being sent (the handshake too)
+        current = null,          // the post being sent (serverInfo and the mod list too)
         waitedMs = 0,            // since its current part was sent
         nextId = 0,              // the id of the next post, which tells a late answer from the current one's
         nextTransfer = 0,        // the id of the next post sent in parts
@@ -131,7 +135,7 @@ if (!?SERVERAPI) {
                 this.lastError = null;
                 SERVERAPI_Log(post.name + " answered (" + typeName(response) + ")");
             } else {
-                if (!?post.handshake) {
+                if (!?post.internal) {
                     this.lastError = SERVERAPI_ErrorText(errCode);
                 }
                 SERVERAPI_Log(post.name + " failed: " + SERVERAPI_ErrorText(errCode));
@@ -149,27 +153,57 @@ if (!?SERVERAPI) {
             }
         },
 
-        // Starts the handshake: the first thing sent each time the game signs in
-        startHandshake = function() {
+        // Asks for serverInfo: the first thing sent each time the game signs in
+        startServerInfo = function() {
             this.serverState = SERVERAPI_SERVER_CHECKING;
             this.unsupportedWhy = null;
             this.server = null;
             this.outdated = {};
             this.unknown = {};
             this.largePosts = false;
+            this.sendingMods = false;
             local post = {
                 id = this.nextId,
-                name = "handshake",
-                json = GameMonkey2JSON(SERVERAPI_HandshakeData()),
-                callback = SERVERAPI_OnHandshakeAnswer,
-                handshake = true,
+                name = "serverInfo",
+                json = "{}",
+                callback = SERVERAPI_OnServerInfoAnswer,
+                internal = true,       // its own: a failure isn't a mod's post failing
             };
             this.nextId += 1;
-            SERVERAPI_Log("checking the server: sending the handshake");
+            SERVERAPI_Log("checking the server: asking for serverInfo");
             this.startPost(post);
         },
 
-        // The server didn't answer the handshake as one with the API does: nothing more goes to it until the next
+        // Sends the mod list: the second thing sent each time the game signs in, once serverInfo is answered (so a
+        // server that takes big posts gets it as a cloud save)
+        startModList = function() {
+            this.sendingMods = true;
+            local post = {
+                id = this.nextId,
+                name = "mods",
+                json = GameMonkey2JSON(SERVERAPI_ModListData()),
+                callback = SERVERAPI_OnModListAnswer,
+                internal = true,
+            };
+            this.nextId += 1;
+            SERVERAPI_Log("sending the mod list");
+            this.startPost(post);
+        },
+
+        // serverInfo and the mod list are done: mods' posts go now, and their login handlers are called
+        setAvailable = function() {
+            this.sendingMods = false;
+            this.serverState = SERVERAPI_SERVER_AVAILABLE;
+            local how = "big posts go in parts";
+            if (this.largePosts) {
+                how = "big posts go as cloud saves";
+            }
+            SERVERAPI_Log("connected to " + SERVERAPI_GetServerName() + " (" + how + "); " + this.queued()
+                + " post(s) waiting go now");
+            this.runLoginHandlers();
+        },
+
+        // The server didn't answer serverInfo as one with the API does: nothing more goes to it until the next
         // sign-in, and the posts waiting fail
         setUnsupported = function(why) {
             this.serverState = SERVERAPI_SERVER_UNSUPPORTED;
@@ -288,7 +322,9 @@ if (!?SERVERAPI) {
         // The status the Mods list shows, from how things are now; handed to mod-core only when it changes
         refreshStatus = function() {
             local text = "Not signed in";
-            if (this.serverState == SERVERAPI_SERVER_CHECKING) {
+            if (this.serverState == SERVERAPI_SERVER_CHECKING && this.sendingMods) {
+                text = "Sending the mod list to " + SERVERAPI_GetServerName();
+            } else if (this.serverState == SERVERAPI_SERVER_CHECKING) {
                 text = "Checking the server";
             } else if (this.serverState == SERVERAPI_SERVER_UNSUPPORTED) {
                 text = "The server doesn't have the API (" + this.unsupportedWhy + ")";
@@ -339,6 +375,7 @@ if (!?SERVERAPI) {
                     this.online = false;
                     this.serverState = SERVERAPI_SERVER_NONE;
                     this.largePosts = false;
+                    this.sendingMods = false;
                     this.lastError = null;
                     if (?this.current) {
                         this.abandon(SERVERAPI_ERROR_OFFLINE);
@@ -349,7 +386,7 @@ if (!?SERVERAPI) {
             if (!this.online) {
                 SERVERAPI_Log("signed in as " + Watermelon_GetUserIdentityId());
                 this.online = true;
-                this.startHandshake();
+                this.startServerInfo();
             }
             if (?this.current) {
                 this.waitedMs += msElapsed;
@@ -393,26 +430,18 @@ global SERVERAPI_Array = function(value) {
     return {};
 };
 
-// What the handshake sends: mods.json with each mod's id and version only (the server has the rest of a mod it knows;
-// the rest is most of mods.json, which would take several posts). With no mods.json, an empty list
-global SERVERAPI_HandshakeData = function() {
-    local mods = {};
-    local all = MODCORE_GetAll();
-    local n = MODCORE_GetCount();
-    for (i = 0; i < n; i += 1) {
-        local m = all[i];
-        mods[i] = { id = m.id, version = m.version };
+// What the mod list sends: mods.json as it is ({ "generated_by", "mods": [...] }, every field of each mod). With no
+// mods.json, an empty list
+global SERVERAPI_ModListData = function() {
+    local list = MODCORE_GetList();
+    if (?list) {
+        return list;
     }
-    local handshake = { mods = mods };
-    local generatedBy = MODCORE_GetGeneratedBy();
-    if (?generatedBy) {
-        handshake.generated_by = generatedBy;
-    }
-    return handshake;
+    return { mods = {} };
 };
 
-// The server's answer to the handshake: with serverInformation, it has the API
-global SERVERAPI_OnHandshakeAnswer = function(callbackData, response, errCode) {
+// The server's answer to serverInfo: with serverInformation, it has the API, and the mod list goes next
+global SERVERAPI_OnServerInfoAnswer = function(callbackData, response, errCode) {
     global SERVERAPI;
     if (!SERVERAPI.online) {
         return; // signed out while it was out: checked again at the next sign-in
@@ -423,24 +452,32 @@ global SERVERAPI_OnHandshakeAnswer = function(callbackData, response, errCode) {
     }
     if (!?response || typeName(response) != "table" || !?response.serverInformation
         || typeName(response.serverInformation) != "table") {
-        SERVERAPI.setUnsupported("it didn't answer the handshake");
+        SERVERAPI.setUnsupported("it didn't answer serverInfo");
         return;
     }
 
     SERVERAPI.server = response.serverInformation;
-    SERVERAPI.outdated = SERVERAPI_Array(response.outdatedMods);
-    SERVERAPI.unknown = SERVERAPI_Array(response.unknownModIds);
     // Big posts go as cloud saves only when the server says so, as any other would keep them as the player's save.
     // A number, as a record post's answer comes without its booleans
     SERVERAPI.largePosts = ?SERVERAPI.server.largePosts && SERVERAPI.server.largePosts == 1;
-    SERVERAPI.serverState = SERVERAPI_SERVER_AVAILABLE;
-    local how = "big posts go in parts";
-    if (SERVERAPI.largePosts) {
-        how = "big posts go as cloud saves";
+    SERVERAPI_Log("the server has the API: " + SERVERAPI_GetServerName());
+    SERVERAPI.startModList();
+};
+
+// The server's answer to the mod list: which mods it doesn't have, and which it has newer versions of. If it failed,
+// the server still has the API (it answered serverInfo), just with nothing known about the mods
+global SERVERAPI_OnModListAnswer = function(callbackData, response, errCode) {
+    global SERVERAPI;
+    if (!SERVERAPI.online) {
+        return; // signed out while it was out: sent again at the next sign-in
     }
-    SERVERAPI_Log("connected to " + SERVERAPI_GetServerName() + " (" + how + "); " + SERVERAPI.queued()
-        + " post(s) waiting go now");
-    SERVERAPI.runLoginHandlers();
+    if (errCode != SERVERAPI_OK) {
+        SERVERAPI.lastError = "the mod list: " + SERVERAPI_ErrorText(errCode);
+    } else if (?response && typeName(response) == "table") {
+        SERVERAPI.outdated = SERVERAPI_Array(response.outdatedMods);
+        SERVERAPI.unknown = SERVERAPI_Array(response.unknownModIds);
+    }
+    SERVERAPI.setAvailable();
 };
 
 // The record id a small post to endpoint goes as

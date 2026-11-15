@@ -1,13 +1,13 @@
 {
   "name": "Server API Client",
   "id": "server-api-client",
-  "version": 3,
+  "version": 4,
   "author": "turecross321",
   "description": "Custom API requests with game server. Each time you sign in, checks that the server has the API and tells it which mods you have.",
   "category": "library",
   "platforms": ["ps3", "psvita", "ps4", "rpcs3", "openegg"],
   "entities": [],
   "dependencies": ["mod-core"],
-  "changelog": "Server API Sync is part of it now: each time you sign in, it checks the server has the API (with the handshake, before anything else is sent) and tells it your mods; posts to a server without the API fail with SERVERAPI_ERROR_UNSUPPORTED, and SERVERAPI_OnLogin handlers run only once a server with it has answered. Big posts (up to 1 MB of JSON) go in one piece, as cloud saves, to a server that says it takes them (it says so in the handshake); to any other they still go in parts. Small posts are about a third smaller: only the characters a form needs escaped are URL-encoded. Big JSON no longer crashes the game. Each post (its parts, answer, errors and timeouts) and each sign-in and sign-out is logged, also to RPCS3's TTY.log.",
+  "changelog": "Signing in now takes two posts. First serverInfo, a small post that only checks the server has the API (it replaces the handshake, and the server answers it without a session). Then the new mods endpoint gets all of mods.json, every field of each mod, not just ids and versions; it goes as a cloud save to a server that takes them. SERVERAPI_GetOutdated and SERVERAPI_GetUnknown come from the mods answer now, and SERVERAPI_OnLogin handlers run once both are answered. If the mod list fails, the server still counts as having the API. Needs a server with the serverInfo and mods endpoints.",
   "repositoryUrl": "https://gitlab.com/soundshaper/soundshaper"
 }
