@@ -5,7 +5,7 @@
 // means.
 //
 // Each time the game signs in, before anything else is sent, it posts two things to the server:
-// 1. "serverInfo", a small post of {}, which checks the server has the API. A server with it answers with what it is
+// 1. "serverInfo", a small post of { "client", "version" }, which checks the server has the API. A server with it answers with what it is
 //    (it needs no session, so it can answer anyone):
 //      { "name", "description", "sourceUrl", "websiteUrl", "gameUrl", "largePosts" }
 //    A server that doesn't answer like that (with a name) (any server without the API) is left alone until the next sign-in: posts
@@ -74,6 +74,9 @@ global SERVERAPI_PART_SIZE = 1800;       // URL-encoded characters of JSON per r
 global SERVERAPI_LARGE_FROM = 1000;      // JSON at least this long goes as a cloud save, to a server that takes them
 global SERVERAPI_RUN_SIZE = 4096;        // the most text joined at once while URL-encoding, well under what + can take
 global SERVERAPI_MAX_POST = 1048576;     // the most JSON one post may be (1 MB): 2 MB ran the game out of heap
+// What a post with no JSON in it (null, {}, [] or nothing) sends instead: the game hands on an empty answer to a
+// post of just {}
+global SERVERAPI_EMPTY_BODY = "{\"client\":\"server-api-client\",\"version\":4}";
 
 // errCode values of the API's own; any other non-zero one is the game's network error
 global SERVERAPI_OK = 0;
@@ -171,7 +174,7 @@ if (!?SERVERAPI) {
             local post = {
                 id = this.nextId,
                 name = "serverInfo",
-                json = "{}",
+                json = SERVERAPI_EMPTY_BODY,
                 callback = SERVERAPI_OnServerInfoAnswer,
                 internal = true,       // its own: a failure isn't a mod's post failing
             };
@@ -460,12 +463,29 @@ global SERVERAPI_OnServerInfoAnswer = function(callbackData, response, errCode) 
         SERVERAPI.setUnsupported(SERVERAPI_ErrorText(errCode));
         return;
     }
-    if (!?response || typeName(response) != "table" || !?response.name) {
-        SERVERAPI.setUnsupported("it didn't answer serverInfo");
+    // What came back, as the game handed it on, for working out an answer that wasn't taken
+    local got = "nothing";
+    if (?response && typeName(response) == "table") {
+        got = GameMonkey2JSON(response);
+    } else if (?response) {
+        got = typeName(response) + " " + response;
+    }
+    SERVERAPI_Log("serverInfo answered: " + got);
+    // The answer itself, or (as servers used to send it) wrapped in serverInformation
+    local info = null;
+    if (?response && typeName(response) == "table") {
+        if (?response.serverInformation && typeName(response.serverInformation) == "table") {
+            info = response.serverInformation;
+        } else {
+            info = response;
+        }
+    }
+    if (!?info || !?info.name) {
+        SERVERAPI.setUnsupported("it didn't answer serverInfo with a name");
         return;
     }
 
-    SERVERAPI.server = response;
+    SERVERAPI.server = info;
     // Big posts go as cloud saves only when the server says so, as any other would keep them as the player's save.
     // A number, as a record post's answer comes without its booleans
     SERVERAPI.largePosts = ?SERVERAPI.server.largePosts && SERVERAPI.server.largePosts == 1;
@@ -623,6 +643,9 @@ global SERVERAPI_Post = function(endpoint, data, callback, callbackData) {
         } else {
             json = "" + data;
         }
+    }
+    if (json == "" || json == "null" || json == "{}" || json == "[]") {
+        json = SERVERAPI_EMPTY_BODY;
     }
     if (json.Length() > SERVERAPI_MAX_POST) {
         SERVERAPI_Log("SERVERAPI_Post: " + json.Length() + " bytes of JSON is more than a post may be ("

@@ -30,7 +30,7 @@ SERVERAPI_OnLogin({
 
 | Function | |
 | --- | --- |
-| `SERVERAPI_Post(endpoint, data, callback, callbackData)` | Posts `data` to `endpoint` (text of letters, digits, `-`, `_` and `.`, e.g. `"scores"`). `data` is a table (sent as JSON), a string of JSON, or `null`, of at most 1 MB of JSON (`SERVERAPI_MAX_POST`; see [Big posts](#big-posts)). Posts wait until the game is signed in, and are sent one at a time, in order. `callback(callbackData, response, errCode)` is optional. Returns `false` (and never calls back) if the post is refused: no endpoint, more than 1 MB of JSON, too many waiting (64), or a server without the API. |
+| `SERVERAPI_Post(endpoint, data, callback, callbackData)` | Posts `data` to `endpoint` (text of letters, digits, `-`, `_` and `.`, e.g. `"scores"`). `data` is a table (sent as JSON), a string of JSON, or `null`, of at most 1 MB of JSON (`SERVERAPI_MAX_POST`; see [Big posts](#big-posts)). With no JSON in it (`null`, `{}` or `[]`), it sends `{"client":"server-api-client","version":4}` instead (`SERVERAPI_EMPTY_BODY`): the game hands on an empty answer to a post of just `{}`. Posts wait until the game is signed in, and are sent one at a time, in order. `callback(callbackData, response, errCode)` is optional. Returns `false` (and never calls back) if the post is refused: no endpoint, more than 1 MB of JSON, too many waiting (64), or a server without the API. |
 | `SERVERAPI_OnLogin(handler)` | Calls `handler.execute()` each time the game signs in to a server that has the API, once it has answered `serverInfo` and the mod list. If it already has, it calls it straight away too. |
 | `SERVERAPI_OnUnsupported(handler)` | Calls `handler.execute(why)` each time the game signs in to a server that doesn't have the API, once that's found out (`why` is text, e.g. `"network error 404"`). If it already has, it calls it straight away too. |
 | `SERVERAPI_IsOnline()` | Whether the game is signed in. |
@@ -86,7 +86,7 @@ Answer with whatever JSON the endpoint should return; the mod's callback gets it
 
 Each time the game signs in, before anything else is sent, it posts two things to the server.
 
-First, a small post to the `serverInfo` endpoint, of just `{}`, to check that the server has the API. It needs no session (let anyone post to it); a server with the API answers with what it is:
+First, a small post to the `serverInfo` endpoint, of just `{"client":"server-api-client","version":4}`, to check that the server has the API. It needs no session (let anyone post to it); a server with the API answers with what it is:
 
 ```json
 { "name": "...", "description": "...", "sourceUrl": "...", "websiteUrl": "...", "gameUrl": "...", "largePosts": 1 }
