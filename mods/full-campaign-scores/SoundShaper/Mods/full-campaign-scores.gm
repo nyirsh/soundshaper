@@ -4,6 +4,8 @@
 // "campaign levels don't have stat tracking" (WinScreenProcessBase.gm). Community levels post a record instead
 // (~record:/~level:<id>), with the deaths, completion, play time and gold too. This posts campaign levels' records the
 // same way, to /~level:<name>, which a server that has the campaign levels as levels takes as it takes the others.
+//
+// Loaded by mod-core (SoundShaper/Mods/<id>.gm), once the game is set up.
 
 global FULLCAMPAIGNSCORES_PREFIX = "global/~campaign:";
 

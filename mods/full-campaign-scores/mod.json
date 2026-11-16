@@ -1,12 +1,13 @@
 {
   "name": "Full campaign scores",
   "id": "full-campaign-scores",
-  "version": 3,
+  "version": 4,
   "author": "turecross321",
   "description": "Campaign levels send the server the same score data as community levels: deaths, completion, play time and gold.",
   "category": "online",
   "platforms": ["ps3", "psvita", "ps4", "rpcs3", "openegg"],
   "entities": [],
-  "changelog": "Its log reaches RPCS3's TTY.log.",
+  "dependencies": ["mod-core"],
+  "changelog": "Uses Mod Core to load its script instead of editing the game's Main.gm, so it no longer conflicts with other mods that edit it. Needs Mod Core.",
   "repositoryUrl": "https://gitlab.com/soundshaper/soundshaper"
 }
