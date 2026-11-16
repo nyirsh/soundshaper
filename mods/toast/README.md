@@ -16,6 +16,9 @@ A mod that uses it lists it in its `mod.json`:
 | --- | --- |
 | `TOAST_Show(text, ms)` | Queues a toast with that text. `ms` is how long it is shown, and can be left out (4000, as long as the game's own toast; at least 1000). Returns `false` if it is refused: no text, or too many waiting (16). |
 | `TOAST_ShowTitled(title, text, ms, options)` | The same, with a bold title above the text. Either one can be `null`, but not both. `options` is optional (see below). |
+| `TOAST_ShowLive(title, text)` | Queues a live toast: it stays until `TOAST_EndLive`, and its title and text can change while it shows (a count, a timer). Returns the toast, to pass to the two below, or `null` when it is refused. |
+| `TOAST_SetLive(toast, title, text)` | Changes a live toast's title and text. Its box is sized again, but never smaller, so it doesn't jitter. |
+| `TOAST_EndLive(toast)` | Lets a live toast fade out. |
 | `TOAST_Clear()` | Removes the toast on screen and the ones waiting. |
 | `TOAST_IsShowing()` | Whether a toast is on screen. |
 

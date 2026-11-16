@@ -1,0 +1,8 @@
+# faster-community: publishing a level from the win screen doesn't set it as your profile's featured level: featured levels
+# aren't a feature of the game (the popup's button for it is commented out, and profile panels no longer show one), so
+# it was a request, ~0.7 s on the Vita, for nothing.
+@@ find any-indent
+Watermelon_FeaturedLevel_Post(null, null, 1, this.levelID + "/~version:" + this.uploadID);
+@@ replace
+// Watermelon_FeaturedLevel_Post(null, null, 1, this.levelID + "/~version:" + this.uploadID); // faster-community: unused
+@@ end

@@ -1,12 +1,12 @@
 {
   "name": "Toasts",
   "id": "toast",
-  "version": 2,
+  "version": 3,
   "author": "turecross321",
   "description": "Gives other mods an API to show short pop-up messages in the corner of the screen.",
   "category": "library",
   "platforms": ["ps3", "psvita", "ps4", "rpcs3", "openegg"],
   "entities": [],
-  "changelog": "Added repository url and readme",
+  "changelog": "Live toasts: a toast that stays until it is ended, whose title and text can change while it shows (TOAST_ShowLive, TOAST_SetLive, TOAST_EndLive).",
   "repositoryUrl": "https://gitlab.com/soundshaper/soundshaper"
 }

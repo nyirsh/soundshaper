@@ -1,0 +1,90 @@
+# next-album-level: a Next button, when the level is in an album and the album has a next level to play (see
+# SoundShaper/Mods/next-album-level.gm). Ok, Retry and Next are then a third of the popup each, as Ok and Retry were a half.
+
+@@ after any-indent
+this.retryButton.disableAndHide();
+@@ insert
+if (?NEXTALBUMLEVEL_HasNext && NEXTALBUMLEVEL_HasNext() && ?this.gameProcess && !this.gameProcess.isCanToggleEdit()) {
+    // next-album-level
+    this.acceptButton.cx = this.WIDTH / 6.0;
+    this.acceptButton.w = this.WIDTH / 3.0;
+    this.retryButton.cx = 3.0 * this.WIDTH / 6.0;
+    this.retryButton.w = this.WIDTH / 3.0;
+    this.nextButton = this.addButton(5.0 * this.WIDTH / 6.0, this.BUTTON_HEIGHT / 2.0, this.WIDTH / 3.0, this.BUTTON_HEIGHT, null, "Next Level");
+    this.nextButton.onButtonRelease = function() {
+        if (this.isDisabled() || ?this.parent.exitData) {
+            return false;
+        }
+        NEXTALBUMLEVEL_Go(this.parent, this);
+        return true;
+    };
+    // drawn as Ok is, with whether the next level is preloaded under its label
+    this.nextButton.fcOwnDrawLabel = this.acceptButton.drawLabel;
+    this.nextButton.drawLabel = NEXTALBUMLEVEL_ButtonDraw;
+    this.nextButton.disableAndHide();
+}
+@@ end
+
+# shown with Ok and Retry, once the win screen has counted up: then the album's next community level is preloaded
+@@ after any-indent
+this.retryButton.setIsVisible(true);
+@@ insert
+if (?this.nextButton) {
+    // next-album-level
+    this.nextButton.setIsDisabled(false);
+    this.nextButton.setIsVisible(true);
+    NEXTALBUMLEVEL_WinShown();
+}
+@@ end
+
+# Ok leaves the win screen: the preload is cancelled
+@@ before any-indent
+if (!this.parent.gameProcess.isCanToggleEdit()) {
+@@ insert
+if (?NEXTALBUMLEVEL_WinLeft) {
+    NEXTALBUMLEVEL_WinLeft(); // next-album-level
+}
+@@ end
+
+# Retry replays the level: someone after a better score, so its next win screen doesn't preload
+@@ before any-indent
+this.parent.gameProcess.userResetLevel();
+@@ insert
+if (?NEXTALBUMLEVEL_Replayed) {
+    NEXTALBUMLEVEL_Replayed(); // next-album-level
+}
+@@ end
+
+# two dividers between the three buttons, where there was one between the two
+@@ find any-indent
+drawList.translate(this.width / 2.0, this.parent.BUTTON_HEIGHT / 2.0);
+@@ replace
+if (?this.parent.nextButton) {
+    // next-album-level: the first of two, then the second where the one was drawn
+    drawList.translate(this.width / 3.0, this.parent.BUTTON_HEIGHT / 2.0);
+    drawList.drawTextureByHandle(
+        -this.parent.SHADOW_VERT_WIDTH / 2.0, -this.parent.BUTTON_HEIGHT / 2.0,
+        this.parent.SHADOW_VERT_WIDTH / 2.0, -this.parent.BUTTON_HEIGHT / 2.0,
+        this.parent.SHADOW_VERT_WIDTH / 2.0, this.parent.BUTTON_HEIGHT / 2.0,
+        -this.parent.SHADOW_VERT_WIDTH / 2.0, this.parent.BUTTON_HEIGHT / 2.0,
+        this._buttonShadowTexture
+    );
+    drawList.translate(this.width / 3.0, 0);
+} else {
+    drawList.translate(this.width / 2.0, this.parent.BUTTON_HEIGHT / 2.0);
+}
+@@ end
+
+# the d-pad goes from Retry to Next, and up from Next as from Retry (as setupButtonsAfterInit links Ok and Retry)
+@@ after any-indent
+this.setupButtonsAfterInit();
+@@ insert
+if (?this.nextButton) {
+    // next-album-level
+    this.retryButton.right = this.nextButton;
+    this.nextButton.left = this.retryButton;
+    if (?this.retryButton.up) {
+        this.nextButton.up = this.retryButton.up;
+    }
+}
+@@ end

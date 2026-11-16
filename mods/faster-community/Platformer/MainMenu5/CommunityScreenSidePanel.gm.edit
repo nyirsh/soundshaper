@@ -1,0 +1,15 @@
+# faster-community: the news image from the side panel's image atlas (see FASTERCOMMUNITY_GetContentImage in
+# CommunityScreen.gm.edit): its cell of it, drawn where and as big as its own image was. Put before the game's own
+# drawing of it, which it leaves as it is, so news-image-fix (which fixes that drawing) applies before or after it.
+# (The Vita only asks for a news image with news-image-fix, which gives it the server's vitaImage.)
+@@ before any-indent
+if (?this.customTexture && this.customTexture.isValid()) {
+@@ insert
+if (?this.fcImage && ?this.fcImage.batch.texture) {
+    // faster-community
+    drawList.pushMatrix();
+    drawList.scale(this.NEWS_IMAGE_WIDTH, this.NEWS_IMAGE_HEIGHT);
+    drawList.drawShapeWithTexture(this.fcImage.shape, this.fcImage.batch.texture);
+    drawList.popMatrix();
+} else
+@@ end

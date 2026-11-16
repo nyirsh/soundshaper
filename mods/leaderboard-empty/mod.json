@@ -1,0 +1,11 @@
+{
+  "name": "Leaderboard empty message",
+  "id": "leaderboard-empty",
+  "version": 1,
+  "author": "turecross321",
+  "description": "Says so in a level's leaderboard when nobody has beaten the level yet (or when the leaderboard couldn't be loaded), instead of leaving it blank.",
+  "category": "qol",
+  "platforms": ["ps3", "psvita", "ps4", "rpcs3", "openegg"],
+  "entities": [],
+  "repositoryUrl": "https://gitlab.com/soundshaper/soundshaper"
+}

@@ -1,0 +1,230 @@
+# faster-community: signing in from the community screen keeps the "Signing In" popup up until the tab it opens on
+# (Daily) has its levels and their thumbnails, instead of closing it as soon as the game is online. Its first request
+# waits for server-api-client's handshake (see MainMenu5/CommunityScreen.gm.edit), which is a couple of seconds after
+# that, and the screen behind looked empty meanwhile. What the popup does once signed in (picking the tab) is done at
+# the same time as before; only the closing waits, for at most FASTERCOMMUNITY_LOGIN_HOLD_MS.
+@@ find any-indent
+parent.okayTable.parent = parent.parent;
+parent.okayTable.execute();
+
+
+parent.parent.setSlideTarget(-1, 0);
+parent.parent.endCurrentPopup();
+@@ replace
+parent.okayTable.parent = parent.parent;
+parent.okayTable.execute();
+FASTERCOMMUNITY_CloseLoginPopup(parent.parent); // faster-community: was setSlideTarget(-1, 0) and endCurrentPopup()
+@@ end
+
+@@ before
+global RunLoginPopup = function(onSuccessfulLoginTable, onErrorTable) {
+@@ insert
+// faster-community: true while the (PS Vita) community screen's tab is still loading: its first page hasn't come back,
+// or it has and a thumbnail of it hasn't (or hasn't been asked for yet). False when there is no community screen or it
+// isn't what the player is on, it shows Downloads, the game is offline, or the page failed.
+global FASTERCOMMUNITY_CommunityStillLoading = function() {
+    local proc = FASTERCOMMUNITY_CommunityProcess();
+    if (!?proc || !?proc.getCurrentTab || !?proc.RESPONSE_RECEIVED || !Watermelon_IsOnline()) {
+        return false;
+    }
+    // only when signing in on the community screen: not in a level, say, with the screen behind it
+    if (!?FASTERCOMMUNITY_CommunityShowing || !FASTERCOMMUNITY_CommunityShowing(proc)) {
+        return false;
+    }
+    if (proc.currentTab == proc.DOWNLOADS_BUTTON_INDEX) {
+        return false;
+    }
+    local tab = proc.getCurrentTab();
+    if (!?tab || tab.status == proc.REQUEST_FAILED) {
+        return false;
+    }
+    if (tab.status != proc.RESPONSE_RECEIVED) {
+        return true;
+    }
+    if (?tab.results && ?tab.results.panels) {
+        local n = tableCount(tab.results.panels);
+        for (i = 0; i < n; i += 1) {
+            local p = tab.results.panels[i];
+            if (?p && ?p.requestScreenshot
+                && (p.screenshotStatus == proc.NO_REQUEST || p.screenshotStatus == proc.WAITING_FOR_RESPONSE)) {
+                return true;
+            }
+        }
+    }
+    return false;
+};
+
+// faster-community: what the sign-in popup waits for, for better-login-dialog's status line (when it is installed)
+if (!?BETTERLOGINDIALOG_StatusSources) {
+    global BETTERLOGINDIALOG_StatusSources = {};
+}
+if (!?FASTERCOMMUNITY_LoginStatusSource) {
+    global FASTERCOMMUNITY_LoginStatusSource = {
+        statusText = function() {
+        if (?FASTERCOMMUNITY_ScoresSending && FASTERCOMMUNITY_ScoresSending) {
+            return "Sending your offline scores...";
+        }
+        if (?FASTERCOMMUNITY_Start && FASTERCOMMUNITY_Start.state == FASTERCOMMUNITY_START_ON_ITS_WAY) {
+            return "Loading every tab's levels...";
+        }
+        local proc = FASTERCOMMUNITY_CommunityProcess();
+        if (?proc && ?proc.getCurrentTab && FASTERCOMMUNITY_CommunityStillLoading()) {
+            if (proc.getCurrentTab().status != proc.RESPONSE_RECEIVED) {
+                return "Loading levels...";
+            }
+            return "Loading thumbnails...";
+        }
+        return null;
+        }
+    };
+    BETTERLOGINDIALOG_StatusSources[tableCount(BETTERLOGINDIALOG_StatusSources)] = FASTERCOMMUNITY_LoginStatusSource;
+}
+
+// faster-community: closes the sign-in popup (popupProc: its popup process) once the community screen's tab is loaded,
+// or after FASTERCOMMUNITY_LOGIN_HOLD_MS; straight away when it isn't loading.
+global FASTERCOMMUNITY_LOGIN_HOLD_MS = 12000;
+global FASTERCOMMUNITY_CloseLoginPopup = function(popupProc) {
+    if (!FASTERCOMMUNITY_CommunityStillLoading()) {
+        popupProc.setSlideTarget(-1, 0);
+        popupProc.endCurrentPopup();
+        return;
+    }
+    GAMEUPDATEDATA.registerAction({
+        popupProc = popupProc,
+        waitedMs = 0,
+        update = function(msElapsed) {
+            this.waitedMs += msElapsed;
+            local loading = FASTERCOMMUNITY_CommunityStillLoading();
+            if (loading && this.waitedMs < FASTERCOMMUNITY_LOGIN_HOLD_MS) {
+                return false;
+            }
+            local why = "the tab is loaded";
+            if (loading) {
+                why = "gave up";
+            }
+            print("faster-community: sign-in popup kept up " + this.waitedMs + " ms longer (" + why + ")");
+            this.popupProc.setSlideTarget(-1, 0);
+            this.popupProc.endCurrentPopup();
+            return true; // done
+        }
+    });
+};
+
+@@ end
+
+# faster-community: the runs played offline, which signing in sent one request each, one a frame, before the popup went on
+# (a record post for each downloaded level, a leaderboard post for each campaign level), go in one request, fcScores
+# (soundshapesserver: SoundShaperFasterCommunityController), once server-api-client's handshake is done. The game's own
+# callbacks then mark those the server took as sent, as each request's answer did, and the popup saves and goes on as
+# before. With a server without the API, or when fcScores fails, they go one each as before (whatever wasn't taken).
+@@ after any-indent
+if (OnlineCoordinator_IsSendQueueFull()) {
+    return;
+}
+@@ insert
+if (?FASTERCOMMUNITY_ScoresTick && FASTERCOMMUNITY_ScoresTick(this, msElapsed)) {
+    return; // faster-community: waiting for the handshake, or for fcScores
+}
+@@ end
+
+@@ before
+global RunLoginPopup = function(onSuccessfulLoginTable, onErrorTable) {
+@@ insert
+// faster-community: for the sign-in popup's "push scores" state p (its dirtyOfflineLevels and dirtyLevels lists), each frame:
+// true while its runs wait for the handshake or for fcScores (so the state does nothing else yet). Once fcScores has
+// answered, the lists are empty and the save is started, as after the last of the game's own posts.
+global FASTERCOMMUNITY_SCORES_WAIT_MS = 8000;
+global FASTERCOMMUNITY_ScoresTick = function(p, msElapsed) {
+    global SERVERAPI;
+    if (?p.fcScores && p.fcScores != "waiting") {
+        return p.fcScores == "sent"; // "sent": its answer hasn't come; "done", "own": the game's own way from here
+    }
+    if (tableCount(p.dirtyOfflineLevels) + tableCount(p.dirtyLevels) == 0) {
+        p.fcScores = "own";
+        return false;
+    }
+    if (!?SERVERAPI || SERVERAPI.serverState == SERVERAPI_SERVER_UNSUPPORTED) {
+        p.fcScores = "own";
+        return false;
+    }
+    if (SERVERAPI.serverState != SERVERAPI_SERVER_AVAILABLE) {
+        // the handshake is still out (server-api-client starts it as the game goes online)
+        if (!?p.fcScoresWaitedMs) {
+            p.fcScoresWaitedMs = 0;
+        }
+        p.fcScoresWaitedMs += msElapsed;
+        if (p.fcScoresWaitedMs > FASTERCOMMUNITY_SCORES_WAIT_MS) {
+            p.fcScores = "own";
+            return false;
+        }
+        p.fcScores = "waiting";
+        return true;
+    }
+
+    // every run, as its own post would have sent it
+    local scores = {};
+    local entries = {};
+    local n = tableCount(p.dirtyOfflineLevels);
+    for (i = 0; i < n; i += 1) {
+        local e = p.dirtyOfflineLevels[i];
+        if (!?e || !?e.recordData) {
+            continue;
+        }
+        local r = e.recordData;
+        scores[tableCount(scores)] = {
+            level = e.leaderboardURL, score = "" + r.score, tokenCount = r.tokenCount, playTime = r.playTime,
+            deaths = r.deaths, completed = r.completed, golded = r.golded
+        };
+        entries[tableCount(entries)] = { entry = e, callback = callback_LoginOfflineScoreSync };
+    }
+    n = tableCount(p.dirtyLevels);
+    for (i = 0; i < n; i += 1) {
+        local e = p.dirtyLevels[i];
+        if (!?e) {
+            continue;
+        }
+        // a campaign level's leaderboard post: its best score alone ("global/~campaign:<name>")
+        scores[tableCount(scores)] = { level = e.level, score = "" + e.score };
+        entries[tableCount(entries)] = { entry = e, callback = callback_LoginScoreSync };
+    }
+    p.fcScores = "sent";
+    p.fcScoresEntries = entries;
+    global FASTERCOMMUNITY_ScoresSending = true;
+    if (!SERVERAPI_Post("fcScores", { scores = scores }, FASTERCOMMUNITY_ScoresBack, p)) {
+        global FASTERCOMMUNITY_ScoresSending = false;
+        p.fcScores = "own";
+        return false;
+    }
+    print("faster-community: fcScores sent for " + tableCount(scores) + " runs");
+    return true;
+};
+
+global FASTERCOMMUNITY_ScoresBack = function(p, response, errCode) {
+    global FASTERCOMMUNITY_ScoresSending = false;
+    if (errCode != 0 || !?response || !?response.results) {
+        // the game's own way, one post each
+        print("faster-community: fcScores failed (" + errCode + "); sending them one each");
+        p.fcScores = "own";
+        return;
+    }
+    local entries = p.fcScoresEntries;
+    local n = tableCount(entries);
+    local taken = 0;
+    for (i = 0; i < n; i += 1) {
+        local r = response.results[i];
+        if (?r && r.ok == 1) {
+            // as the answer to its own post: marks it as sent (isLast isn't set, so it doesn't start the save)
+            local f = entries[i].callback;
+            f(entries[i].entry, null, 0);
+            taken += 1;
+        }
+    }
+    print("faster-community: fcScores entered " + taken + " of " + n + " runs");
+    // those the server didn't take stay as they are (to be sent next time, as a failed post was); save now
+    p.dirtyOfflineLevels = {};
+    p.dirtyLevels = {};
+    p.saveTable.startSave = true;
+    p.fcScores = "done";
+};
+
+@@ end

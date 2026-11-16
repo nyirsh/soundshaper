@@ -1,0 +1,54 @@
+# faster-community: when you go to a page, its thumbnails are asked for again. With faster-community they were
+# fetched ahead of time, so don't ask again for one that is on its way or already loaded (a second answer would
+# also replace the first texture without unloading it).
+@@ find any-indent
+local panel=results.panels[i];
+results.panels[i].requestScreenshot(tabID);
+@@ replace
+local panel=results.panels[i];
+if (?panel.parent && ?panel.parent.parent && (panel.screenshotStatus==panel.parent.parent.WAITING_FOR_RESPONSE
+        || (panel.screenshotStatus==panel.parent.parent.RESPONSE_RECEIVED && ?panel.screenshotTexture))) {
+    continue; // faster-community: on its way or here already
+}
+results.panels[i].requestScreenshot(tabID);
+@@ end
+
+# faster-community: opening a profile asks for each of its sections' first pages at once (FASTERCOMMUNITY_ProfileStart in
+# MainMenu5/CommunityScreen.gm.edit), right after it picks the Levels section, before that section asks for its own.
+@@ after any-indent
+this.stateData.songsButton.onButtonRelease(this.sidePanel, true);
+@@ insert
+if (?FASTERCOMMUNITY_ProfileStart) {
+    FASTERCOMMUNITY_ProfileStart(this.userID, this.screenProc.LEVELS_PER_PAGE); // faster-community
+}
+@@ end
+
+# faster-community: the Online Albums tab draws its albums as a cover flow (not as the album panels draw themselves): an
+# album whose icon came in the album list's atlas draws its cell of it, at the size the cover flow draws its icon.
+@@ before any-indent
+if (?panel.screenshotTexture) {
+@@ insert
+if (?panel.fcAtlasShape && ?panel.fcAtlas && ?panel.fcAtlas.texture && ?panel.fcAtlasShapeWidth) {
+    // faster-community
+    if (i==this.currentSelection) {
+        drawList.setColour(1,1,1);
+    } else {
+        drawList.setColour(0.8,0.8,0.8);
+    }
+    drawList.pushMatrix();
+    drawList.scale(this.albumWidth*sizePerc/panel.fcAtlasShapeWidth, this.albumHeight*sizePerc/panel.fcAtlasShapeHeight);
+    drawList.drawShapeWithTexture(panel.fcAtlasShape, panel.fcAtlas.texture);
+    drawList.popMatrix();
+} else
+@@ end
+
+# An album whose icon couldn't be had (one without an icon) showed the loading animation for ever: a plain cover instead.
+@@ find any-indent
+// loading animation
+dd.loadingAnim.drawAndUpdate(0,0,0,drawList);
+@@ replace
+// loading animation (faster-community: not when the icon couldn't be had)
+if (!?panel.parent || !?panel.parent.parent || panel.screenshotStatus != panel.parent.parent.REQUEST_FAILED) {
+    dd.loadingAnim.drawAndUpdate(0,0,0,drawList);
+}
+@@ end

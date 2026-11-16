@@ -1,0 +1,9 @@
+# next-album-level: Play keeps what the album's levels are, when the level is on an album's page, for the win screen's Next
+@@ before any-indent
+SAVEDATAHELPER_SetLevelData({
+    trackName = callbackData.levelName,
+@@ insert
+if (?NEXTALBUMLEVEL_FromCommunity) {
+    NEXTALBUMLEVEL_FromCommunity(callbackData); // next-album-level
+}
+@@ end

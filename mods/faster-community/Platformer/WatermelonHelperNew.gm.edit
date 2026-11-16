@@ -1,0 +1,115 @@
+# faster-community: what a server that knows faster-community sends with a page (see MainMenu5/CommunityScreen.gm.edit).
+
+# The page's thumbnail atlas: the panels whose level is in it get their thumbnail from it.
+@@ before
+    return t;
+};
+
+global NearReceivedExternelGiftEvent=function(externalGiftId) {
+@@ insert
+    if (?FASTERCOMMUNITY_UseAtlas) {
+        FASTERCOMMUNITY_UseAtlas(t); // faster-community
+    }
+@@ end
+
+# A level panel in an atlas draws its cell of it.
+@@ find any-indent
+if (this.screenshotStatus==this.parent.parent.RESPONSE_RECEIVED && ?this.screenshotTexture && this.screenshotTexture.isValid()) {
+@@ replace
+if (this.screenshotStatus==this.parent.parent.RESPONSE_RECEIVED && ?this.fcAtlasShape && ?this.fcAtlas && ?this.fcAtlas.texture) {
+    // faster-community: its cell of the page's thumbnail atlas
+    drawList.pushMatrix();
+    drawList.setColour(1,1,1);
+    drawList.translate(this.parent.levelWidth/2.0,screenshotYPos,ZINCER);
+    drawList.drawShapeWithTexture(this.fcAtlasShape, this.fcAtlas.texture);
+    drawList.popMatrix();
+} else if (this.screenshotStatus==this.parent.parent.RESPONSE_RECEIVED && ?this.screenshotTexture && this.screenshotTexture.isValid()) {
+@@ end
+
+# Each album's completion, sent with the album list: kept on its panel, so that it needn't be asked for.
+@@ after any-indent
+createAlbumPanel(
+    obj,
+    Watermelon_BaseKeyValue(item.target.id, {}).value,
+    item.target.metadata.displayName,
+    item.target.metadata.albumArtist,
+    item.target.metadata.description,
+    item.target.metadata.linerNotes,
+    item.target.metadata.thumbnailURL,
+    item.target.metadata.sidePanelURL,
+    item.target.metadata.date,
+    addLevelSelectorButton);
+@@ insert
+if (?item.fcCompletion) {
+    obj.fcCompletion = item.fcCompletion; // faster-community
+}
+@@ end
+
+@@ find any-indent
+Watermelon_Album_Page(WATERMELONHELPER_callback_AlbumCompletion, this.isCompleteTable, bucketID, this.albumID, Watermelon_GameMonkey2QueryString(queryTable));
+@@ replace
+if (?this.fcCompletion) {
+    // faster-community: the server sent it with the album list; as the answer to the request would have it
+    local fcItems = {};
+    local fcCount = tableCount(this.fcCompletion);
+    for (fcI = 0; fcI < fcCount; fcI += 1) {
+        fcItems[fcI] = { target = { completed = this.fcCompletion[fcI] } };
+    }
+    WATERMELONHELPER_callback_AlbumCompletion(this.isCompleteTable, { items = fcItems }, 0);
+} else {
+    Watermelon_Album_Page(WATERMELONHELPER_callback_AlbumCompletion, this.isCompleteTable, bucketID, this.albumID, Watermelon_GameMonkey2QueryString(queryTable));
+}
+@@ end
+
+# faster-community: profile panels don't ask for the profile's featured level (and then its thumbnail) to show as their
+# picture: featured levels aren't a feature of the game (setting one is commented out), so this was up to two requests,
+# ~0.7 s each on the Vita, for a picture of whatever level was published last. They show as a profile without one did.
+@@ find any-indent
+if (Watermelon_FeaturedLevel_Get(callback_favouriteLevel, this, tab, this.authorID)) {
+    this.screenshotStatus=this.parent.parent.WAITING_FOR_RESPONSE;
+} else {
+    // herp derp
+    this.screenshotStatus=this.parent.parent.REQUEST_FAILED;
+}
+@@ replace
+this.screenshotStatus=this.parent.parent.REQUEST_FAILED; // faster-community: no featured level request
+@@ end
+
+# The album list's icons as one image (an atlas, from a server that knows faster-community): an album panel in it asks for
+# the atlas instead of its own icon, and draws its cell of it. (Its completion is still checked with it, as before.)
+@@ find any-indent
+if (Watermelon_GetContentImage(callback_textureFetch, this, bucketID, this.thumbnailURL)) {
+    this.screenshotStatus=this.parent.parent.WAITING_FOR_RESPONSE;
+}
+@@ replace
+if (?this.fcAtlas) {
+    local fcAtlasRequest = FASTERCOMMUNITY_AtlasPanelRequestScreenshot; // faster-community
+    this:fcAtlasRequest(tab);
+} else if (Watermelon_GetContentImage(callback_textureFetch, this, bucketID, this.thumbnailURL)) {
+    this.screenshotStatus=this.parent.parent.WAITING_FOR_RESPONSE;
+}
+@@ end
+
+@@ find any-indent
+// draw album
+if (?this.screenshotTexture) {
+@@ replace
+// draw album
+if (?this.fcAtlasShape && ?this.fcAtlas && ?this.fcAtlas.texture) {
+    // faster-community: its cell of the album list's icon atlas
+    drawList.setColour(1,1,1);
+    drawList.drawShapeWithTexture(this.fcAtlasShape, this.fcAtlas.texture);
+} else if (?this.screenshotTexture) {
+@@ end
+
+# An album whose icon couldn't be had (one without an icon: the server leaves it out of the atlas, and its own icon is a
+# 404) showed the loading animation for ever, as the game drew it for any album without an icon: a plain cover instead.
+@@ find any-indent
+// loading animation
+this.loadingAnim.drawAndUpdate(0,0,0,drawList);
+@@ replace
+// loading animation (faster-community: not when the icon couldn't be had)
+if (this.screenshotStatus != this.parent.parent.REQUEST_FAILED) {
+    this.loadingAnim.drawAndUpdate(0,0,0,drawList);
+}
+@@ end

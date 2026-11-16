@@ -1,0 +1,11 @@
+{
+  "name": "Faster fades",
+  "id": "faster-fades",
+  "version": 1,
+  "author": "turecross321",
+  "description": "The fade to black when leaving the menu for a level, and when leaving a level from its win screen or pause menu, takes about a quarter of a second instead of about 0.6, so levels start (and the menu comes back) sooner.",
+  "category": "qol",
+  "platforms": ["ps3", "psvita", "ps4", "rpcs3"],
+  "entities": [],
+  "repositoryUrl": "https://gitlab.com/soundshaper/soundshaper"
+}

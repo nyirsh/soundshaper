@@ -1,0 +1,12 @@
+{
+  "name": "Faster community",
+  "id": "faster-community",
+  "version": 1,
+  "author": "turecross321",
+  "description": "Makes the community pages load faster: a tab's levels and thumbnails show as soon as its first page arrives, paging is instant, the slides are quicker, and no request is sent twice. On a server that knows it (soundshapesserver, told by server-api-client), a page's thumbnails come as one image, the next page comes with the first, and albums come with their completion.",
+  "category": "qol",
+  "platforms": ["ps3", "psvita", "ps4", "rpcs3"],
+  "entities": [],
+  "dependencies": ["mod-core", "server-api-client"],
+  "repositoryUrl": "https://gitlab.com/soundshaper/soundshaper"
+}

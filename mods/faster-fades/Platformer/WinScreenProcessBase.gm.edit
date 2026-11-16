@@ -1,0 +1,6 @@
+# faster-fades: leaving the level fades to black as the menu does before one (by 1/131 a millisecond, ~0.6 s): by 1/50, ~0.23 s
+@@ find any-indent
+this.exitData.fadePerc+=(1-this.exitData.fadePerc)*MATHUTIL_CalculateExponentialDecayReversed(1.0/131.0,msElapsed);
+@@ replace
+this.exitData.fadePerc+=(1-this.exitData.fadePerc)*MATHUTIL_CalculateExponentialDecayReversed(1.0/50.0,msElapsed); // faster-fades: was 1/131
+@@ end

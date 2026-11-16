@@ -1,0 +1,9 @@
+# next-album-level: starting a track keeps what its record's tracks are, for the win screen's Next
+@@ before any-indent
+this.groove=groove;
+this.parentProc.exitNicely({
+@@ insert
+if (?NEXTALBUMLEVEL_FromCampaign) {
+    NEXTALBUMLEVEL_FromCampaign(this, groove); // next-album-level
+}
+@@ end

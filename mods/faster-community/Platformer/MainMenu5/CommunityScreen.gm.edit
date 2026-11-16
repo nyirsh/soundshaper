@@ -1,0 +1,198 @@
+# faster-community: the PS Vita community screen (MainMenu5, the NGP path).
+#
+# Picking a tab used to go, one step after the other:
+#   slide the old levels off -> wait 200 ms -> ask for page 1 -> wait -> ask for page 2 (a prefetch) -> wait
+#   -> slide the new levels in -> wait for the scroll to settle to a quarter of a pixel -> ask for thumbnails -> wait
+# because the scrolling is paused from the first request until the prefetch of page 2 comes back, and thumbnails
+# were only asked for once the slide-in had settled. Now page 1 alone is enough to slide the tab in, its thumbnails
+# are asked for as soon as it arrives, and the thumbnails of the next page are fetched with it so paging shows them
+# straight away. (Sending the request before the slide-off finishes was tried and dropped: tab and side panel
+# states reset the tab after it is picked, which left "No results returned".)
+
+# A shorter pause between the old levels sliding off and the new ones sliding in.
+@@ find any-indent
+this.CURTAIN_DELAY=200;
+@@ replace
+this.CURTAIN_DELAY=50; // faster-community: was 200
+@@ end
+
+# Slides that move by the same part of the way each frame whatever the frame took (the game's own code moved by
+# exp(-ms/10) of the way, which only suits 60 frames a second), and quicker. Sliding the old levels off:
+@@ find any-indent
+if (this.resetDecayReversed) {
+    this.parent.getCurrentTab().scrollPos+=(this.resetTarget-this.parent.getCurrentTab().scrollPos)*MATHUTIL_CalculateExponentialDecayReversed(1.0/131.0,msElapsed);
+} else {
+    this.parent.getCurrentTab().scrollPos+=(this.resetTarget-this.parent.getCurrentTab().scrollPos)*MATHUTIL_CalculateExponentialDecay(1.0/10.0,msElapsed);
+}
+@@ replace
+if (this.resetDecayReversed) {
+    this.parent.getCurrentTab().scrollPos+=(this.resetTarget-this.parent.getCurrentTab().scrollPos)*MATHUTIL_CalculateExponentialDecayReversed(1.0/60.0,msElapsed); // faster-community: was 1/131
+} else {
+    this.parent.getCurrentTab().scrollPos+=(this.resetTarget-this.parent.getCurrentTab().scrollPos)*MATHUTIL_CalculateExponentialDecayReversed(1.0/40.0,msElapsed); // faster-community: was Decay(1/10)
+}
+@@ end
+
+# A scroll is done within a pixel of where it goes (0.04 units at 960 pixels across), not a quarter of one.
+@@ find any-indent
+if ((MATH_ABS(this.parent.getCurrentTab().scrollPos-this.resetTarget)<0.01)) {
+@@ replace
+if ((MATH_ABS(this.parent.getCurrentTab().scrollPos-this.resetTarget)<0.04)) { // faster-community: was 0.01
+@@ end
+
+@@ find any-indent
+this.parent.curtainPerc+=(this.parent.curtainTarget-this.parent.curtainPerc)*MATHUTIL_CalculateExponentialDecay(1.0/10.0,msElapsed);
+@@ replace
+this.parent.curtainPerc+=(this.parent.curtainTarget-this.parent.curtainPerc)*MATHUTIL_CalculateExponentialDecayReversed(1.0/40.0,msElapsed); // faster-community: was Decay(1/10)
+@@ end
+
+@@ find any-indent
+this.parent.curtainPerc+=(this.parent.curtainTarget-this.parent.curtainPerc)*MATHUTIL_CalculateExponentialDecayReversed(1.0/131.0,msElapsed);
+@@ replace
+this.parent.curtainPerc+=(this.parent.curtainTarget-this.parent.curtainPerc)*MATHUTIL_CalculateExponentialDecayReversed(1.0/60.0,msElapsed); // faster-community: was 1/131
+@@ end
+
+# Paging: the page you go to is already here (it was prefetched), so slide it in now, instead of after the page
+# after it has been fetched. callback_levelRequestNext / Prev below keep those prefetches without sliding.
+@@ find any-indent
+func=function() {
+    this.proc.scrollAction.paused=true;
+    COMMONCOMMUNITYSTUFF_DoNextPage(this.proc);
+}
+@@ replace
+func=function() {
+    this.proc.scrollAction.paused=true;
+    COMMONCOMMUNITYSTUFF_DoNextPage(this.proc);
+    FASTERCOMMUNITY_SlideInPage(this.proc, true); // faster-community
+}
+@@ end
+
+@@ find any-indent
+func=function() {
+    this.proc.scrollAction.paused=true;
+    COMMONCOMMUNITYSTUFF_DoPrevPage(this.proc);
+},
+@@ replace
+func=function() {
+    this.proc.scrollAction.paused=true;
+    local fcRefresh = this.proc.getCurrentTab().prevResults.numPanels == 0; // no page before it: DoPrevPage reloads the tab
+    COMMONCOMMUNITYSTUFF_DoPrevPage(this.proc);
+    if (!fcRefresh) {
+        FASTERCOMMUNITY_SlideInPage(this.proc, false); // faster-community
+    }
+},
+@@ end
+
+# Signing in starts server-api-client's isCompatible and handshake (2 requests, ~1.4 s on the Vita), and the server only
+# knows this session has faster-community (fcAtlas, fcNext, fcCompletion) once the handshake is in. The tab shown when
+# you sign in (Daily) asked for its levels straight away, before the handshake reached the server, so it got none of
+# that. Its first request now waits for the handshake to be done (or to fail), but never more than
+# FASTERCOMMUNITY_HANDSHAKE_WAIT_MS. Downloads doesn't need the server, so it doesn't wait.
+@@ find any-indent
+if (this.getCurrentTab().status==this.NO_REQUEST && (Watermelon_IsOnline()|| this.currentTab == this.DOWNLOADS_BUTTON_INDEX)) {
+@@ replace
+if (this.getCurrentTab().status==this.NO_REQUEST && (Watermelon_IsOnline()|| this.currentTab == this.DOWNLOADS_BUTTON_INDEX)
+    && (this.currentTab == this.DOWNLOADS_BUTTON_INDEX || !FASTERCOMMUNITY_WaitForHandshake(this, msElapsed))) { // faster-community
+@@ end
+
+# Each frame of the screen: what the level info popup will ask for, for the page shown (see FASTERCOMMUNITY_InfoTick).
+@@ before any-indent
+// mrw Sept 13, 2014 here is an ugly hack
+@@ insert
+FASTERCOMMUNITY_InfoTick(this); // faster-community
+FASTERCOMMUNITY_NextAtlasTick(this, msElapsed);
+@@ end
+
+# The helpers are in SoundShaper/Mods/faster-community.gm, which mod-core loads when the game starts (on every platform).
+
+# The next page, fetched after you go to a page: keep it without sliding the page you are on off and on again. Other
+# callers (the level info popups reloading the page shown) still slide. Its thumbnails are NOT fetched ahead: the
+# engine fetches one request at a time at ~0.9 s each on the Vita, so 12 thumbnails ahead held up whatever you did
+# next by ~10 s (measured with community-timing). They are asked for when you go to the page.
+@@ find any-indent
+if (currentTab.tab.page>0) {
+@@ replace
+if (currentTab.tab.page>0 && currentTab != currentTab.tab.nextResults) { // faster-community: not for a prefetch
+@@ end
+
+# The page before, fetched after you go back a page: the same, keep it without sliding.
+@@ after any-indent
+local currentTab = callbackData;
+// if (errCode==0 && ?levelsTable) {
+if (errCode==0) {
+@@ insert
+if (currentTab == currentTab.tab.prevResults) {
+    // faster-community: a prefetch, the page shown is already in place
+    local fcItems={};
+    if (?levelsTable && ?levelsTable.items) {
+        fcItems=levelsTable.items;
+    }
+    currentTab.panels=WATERMELONHELPER_GetCommunityObjectTableFromWatermelonResponse(fcItems);
+    currentTab.numPanels=tableCount(currentTab.panels);
+    for (i=0;i<currentTab.numPanels;i+=1) {
+        if (!?currentTab.panels[i].visible) {
+            currentTab.panels[i].visible=false;
+        }
+        if (!?currentTab.panels[i].thumbnailStatus) {
+            currentTab.panels[i].thumbnailStatus=proc.NO_REQUEST;
+        }
+    }
+    if (?levelsTable) {
+        currentTab.nextToken=levelsTable.nextToken;
+        currentTab.previousToken=levelsTable.previousToken;
+    } else {
+        currentTab.nextToken=null;
+        currentTab.previousToken=null;
+    }
+    currentTab.tab.status=proc.RESPONSE_RECEIVED;
+    proc.scrollAction.paused=null;
+    return;
+}
+@@ end
+
+# A failed first page: mark the tab it was for (with the request sent early, that may not be the current one yet),
+# and let go of the scrolling.
+@@ find any-indent
+GameSystem.trace("Looks like we had an error in our search request");
+local currentTab=proc.getCurrentTab();
+@@ replace
+GameSystem.trace("Looks like we had an error in our search request");
+local currentTab=callbackData.tab; // faster-community: was proc.getCurrentTab()
+proc.scrollAction.paused=null;
+@@ end
+
+# The first page is enough: let the tab slide in and ask for its thumbnails now. Before the prefetch of page 2,
+# so the thumbnails you see are asked for first.
+@@ before any-indent
+callbackData.tab.page = 0;
+callbackData.tab.request(null, callbackData.nextToken, callbackData.tab.nextResults, callback_levelRequestNextAndStartSaveSystem);
+@@ insert
+// faster-community: don't wait for page 2. (Compare the tabs themselves: the More menu's Recent Activity and
+// Profile tabs are copies of the Home and Friends tabs, index and all.)
+if (proc.getCurrentTab() == callbackData.tab) {
+    proc.scrollAction.paused = null;
+}
+FASTERCOMMUNITY_RequestScreenshots(callbackData, callbackData.tab.index);
+@@ end
+
+# No next page: the game asked for one anyway, with no token (no "from="), which fetched the first page again, ~0.7 s
+# on the Vita that everything after it waited behind (Daily, Online Albums, Profile, ... measured with community-timing).
+# Give the callback an empty page instead, as the game does itself when paging past the last page; for the downloads
+# tab that also starts the save system, as an empty answer did.
+# And a server that knows faster-community (it got the mod list from server-api-client) sends the next page with the
+# first one, as fcNext, with its own thumbnail atlas: then it isn't asked for at all.
+@@ find any-indent
+callbackData.tab.request(null, callbackData.nextToken, callbackData.tab.nextResults, callback_levelRequestNextAndStartSaveSystem);
+@@ replace
+if (?results.fcNext) {
+    // faster-community: the server sent it along
+    local fcOuterAtlas = FASTERCOMMUNITY_PendingAtlas;
+    global FASTERCOMMUNITY_PendingAtlas = results.fcNext.fcAtlas;
+    callback_levelRequestNextAndStartSaveSystem(callbackData.tab.nextResults, results.fcNext, 0);
+    global FASTERCOMMUNITY_PendingAtlas = fcOuterAtlas;
+} else if (?callbackData.nextToken) {
+    callbackData.tab.request(null, callbackData.nextToken, callbackData.tab.nextResults, callback_levelRequestNextAndStartSaveSystem);
+} else {
+    callback_levelRequestNextAndStartSaveSystem(callbackData.tab.nextResults, { items = {} }, 0); // faster-community
+}
+@@ end
+

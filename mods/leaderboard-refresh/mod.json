@@ -1,9 +1,9 @@
 {
-  "name": "Sign-in cancel",
-  "id": "sign-in-cancel",
+  "name": "Leaderboard refresh",
+  "id": "leaderboard-refresh",
   "version": 1,
   "author": "turecross321",
-  "description": "Adds a Cancel button to the \"Signing in. Please wait...\" popup, so you don't have to wait for it to finish or fail.",
+  "description": "Adds a Refresh button (triangle, or touch it) to a level's leaderboard, which loads its first page and your place on it again.",
   "category": "qol",
   "platforms": ["ps3", "psvita", "ps4", "rpcs3", "openegg"],
   "entities": [],

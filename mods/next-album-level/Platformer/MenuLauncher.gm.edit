@@ -1,0 +1,10 @@
+# next-album-level: the win screen's Next goes here (as its Ok does), and the next level is started instead of the menu,
+# as the game starts the editor tutorial's next level from the one before (see SoundShaper/Mods/next-album-level.gm)
+@@ before any-indent
+if (?LAUNCH_EDIT_TUTORIAL&&LAUNCH_EDIT_TUTORIAL==2) {
+@@ insert
+if (?NEXTALBUMLEVEL_Launch && NEXTALBUMLEVEL_Launch()) {
+    this.launching=true; // next-album-level
+    return;
+}
+@@ end

@@ -1,0 +1,196 @@
+# A Cancel button (Circle) on the "Signing In" popup. It closes the popup, as the popup's buttons do, stops signing in
+# (OnlineCoordinator_GoOffline, as the popup does when signing in fails), and tells whatever opened the popup that it
+# did not sign in (its errorTable, as a failure does). The popup's "signing in" state then stops looking at the
+# connection, so the cancel isn't taken for a failure while the popup slides out (no "Sign In Failed", no second call
+# of the errorTable). The mark is on the errorTable, which the button and the popup share, and is cleared each time a
+# sign-in popup starts.
+
+@@ after any-indent
+if (!?errorTable) { errorTable = {}; }
+@@ insert
+errorTable.signInCancelled = null; // better-login-dialog: not cancelled (yet), whatever an earlier popup did
+@@ end
+
+@@ after any-indent
+titleTable = {
+    text = _("Signing In")
+},
+@@ insert
+// better-login-dialog
+buttonTable = {
+    {
+        text = _("Cancel"),
+        button = JOYSTICK0_CANCEL,
+        data = {
+            errorTable = errorTable,
+            execute = function() {
+                GameSystem.trace("better-login-dialog: signing in cancelled");
+                this.errorTable.signInCancelled = true;
+                OnlineCoordinator_GoOffline();
+                if (?this.errorTable.execute) {
+                    this.errorTable.execute();
+                }
+            }
+        }
+    }
+},
+@@ end
+
+@@ before any-indent
+if (this.timer < this.MIN_TIME) {
+@@ insert
+if (?parent.errorTable.signInCancelled) {
+    return; // better-login-dialog: cancelled, so going offline now is not a failure
+}
+@@ end
+
+# What signing in waits for now (BETTERLOGINDIALOG_StatusText) in the place of "Signing in. Please wait...", which it says
+# when there's nothing more to say, and under it a progress bar (BETTERLOGINDIALOG_Step, BETTERLOGINDIALOG_Progress). A "function" body item is
+# drawn every frame, so they follow along; the text is drawn as the popup draws its text (centred, the normal medium font,
+# cory_brown), one line, cut off with "..." if it is too long.
+@@ find any-indent
+{
+    type = "text",
+    text = _("Signing in. Please wait...")
+},
+@@ replace
+{
+    type = "function", // better-login-dialog: was the text "Signing in. Please wait..."
+    height = SW * 3.6,
+    topPadding = 0, // a function item's padding isn't counted in the popup's height: it's in its own
+    shownProgress = 0.0,
+    draw = function(drawList) {
+        local w = this.parent.width;
+        local text = BETTERLOGINDIALOG_StatusText();
+        drawList.pushMatrix();
+        drawList.setColour("cory_brown");
+        FONTHELPER_SetNormalMediumFont(drawList);
+        drawList.translate(w / 2.0, SW * 1.8, 0);
+        if (?text) {
+            drawList.printUntranslated(-w / 2.0 + SW, w / 2.0 - SW, 0, 0, text, SW * 1.2, TEXTALIGN_CENTER | TEXTCUTOFF_ELLIPSES);
+        } else {
+            drawList.print(-w / 2.0 + SW, w / 2.0 - SW, 0, 0, _("Signing in. Please wait..."), SW * 1.2, TEXTALIGN_CENTER | TEXTCUTOFF_ELLIPSES);
+        }
+        drawList.popMatrix();
+
+        // the progress bar: its track, and how far it is, from the left
+        local barW = w - SW * 6.0;
+        local barH = SW * 0.6;
+        if (!?this.trackShape) {
+            this.trackShape = VIDEOHELPER_DrawFilledRoundedRectCentered(null, 0, 0, 0, barW, barH, 0.5);
+            this.fillShape = VIDEOHELPER_DrawFilledRectCentered(0, 0, 0, 1, 1);
+            this.startMs = GameSystem.getMSAlive();
+            this.lastMs = this.startMs;
+        }
+        local now = GameSystem.getMSAlive();
+        // the step it is at, and since when
+        local step = BETTERLOGINDIALOG_Step();
+        if (!?this.step || step != this.step) {
+            this.step = step;
+            this.stepMs = now;
+        }
+        local target = BETTERLOGINDIALOG_Progress(step, now - this.stepMs);
+        // eased towards it, and never backwards
+        local step = MATH_REAL(now - this.lastMs) / 150.0;
+        if (step > 1.0) {
+            step = 1.0;
+        }
+        this.lastMs = now;
+        if (target > this.shownProgress) {
+            this.shownProgress += (target - this.shownProgress) * step;
+        }
+        drawList.pushMatrix();
+        drawList.translate(w / 2.0, SW * 0.7, 0);
+        drawList.setColour("cory_grey");
+        drawList.drawShape(this.trackShape);
+        local fillW = (barW - barH) * this.shownProgress;
+        if (fillW > 0.0) {
+            drawList.setColour("cory_brown");
+            drawList.translate(-(barW - barH) / 2.0 + fillW / 2.0, 0, 0);
+            drawList.scale(fillW, barH * 0.6);
+            drawList.drawShape(this.fillShape);
+        }
+        drawList.popMatrix();
+    },
+},
+@@ end
+
+@@ before
+global RunLoginPopup = function(onSuccessfulLoginTable, onErrorTable) {
+@@ insert
+// better-login-dialog: what other mods have the sign-in popup wait for, for its status line: tables with a function
+// statusText(), which returns what is being waited for now, or null. A mod adds one with
+//     if (!?BETTERLOGINDIALOG_StatusSources) { global BETTERLOGINDIALOG_StatusSources = {}; }
+//     BETTERLOGINDIALOG_StatusSources[tableCount(BETTERLOGINDIALOG_StatusSources)] = { statusText = function() { ... } };
+// (so it works whichever of the two is loaded first, and without this mod)
+if (!?BETTERLOGINDIALOG_StatusSources) {
+    global BETTERLOGINDIALOG_StatusSources = {};
+}
+
+// better-login-dialog: the steps of signing in, and the part of the progress bar each has: from lo to hi, quickly at first
+// and slowing as it nears hi (1 - e^(-t/ms), t the time in the step), so the bar jumps on to the next step's when it is done:
+// connecting (0 to 20%), the rest of signing in, the long one (20 to 95%), server-api-client's check of the server (to 96%)
+// and its handshake (to 97%), and what other mods wait for, faster-community's levels, say (to 99%: very nearly full).
+global BETTERLOGINDIALOG_STEPS = {
+    { lo = 0.0, hi = 0.20, ms = 700.0 },
+    { lo = 0.20, hi = 0.95, ms = 3000.0 },
+    { lo = 0.95, hi = 0.96, ms = 600.0 },
+    { lo = 0.96, hi = 0.97, ms = 600.0 },
+    { lo = 0.97, hi = 0.99, ms = 1000.0 }
+};
+
+// the step signing in is at (an index of BETTERLOGINDIALOG_STEPS)
+global BETTERLOGINDIALOG_Step = function() {
+    global SERVERAPI;
+    if (!Watermelon_IsOnline()) {
+        return 0;
+    }
+    if (!OnlineCoordinator_IsOnline()) {
+        return 1;
+    }
+    if (?SERVERAPI && ?SERVERAPI_SERVER_NONE) {
+        if (SERVERAPI.serverState == SERVERAPI_SERVER_NONE || (SERVERAPI.serverState == SERVERAPI_SERVER_CHECKING && !SERVERAPI.sendingHandshake)) {
+            return 2;
+        }
+        if (SERVERAPI.serverState == SERVERAPI_SERVER_CHECKING) {
+            return 3;
+        }
+    }
+    return 4;
+};
+
+// how far the progress bar is (0 to 1), msInStep into the step step
+global BETTERLOGINDIALOG_Progress = function(step, msInStep) {
+    local st = BETTERLOGINDIALOG_STEPS[step];
+    return st.lo + (st.hi - st.lo) * (1.0 - MATH_EXP(-MATH_REAL(msInStep) / st.ms));
+};
+
+// better-login-dialog: what signing in waits for now (null: nothing to say)
+global BETTERLOGINDIALOG_StatusText = function() {
+    global SERVERAPI;
+    if (!OnlineCoordinator_IsOnline()) {
+        if (!Watermelon_IsOnline()) {
+            return "Connecting to the server...";
+        }
+        return "Finishing signing in...";
+    }
+    // server-api-client, when it is installed
+    if (?SERVERAPI && ?SERVERAPI_SERVER_NONE
+        && (SERVERAPI.serverState == SERVERAPI_SERVER_NONE || SERVERAPI.serverState == SERVERAPI_SERVER_CHECKING)) {
+        if (SERVERAPI.sendingHandshake) {
+            return "Telling " + SERVERAPI_GetServerName() + " about your mods...";
+        }
+        return "Checking what the server supports...";
+    }
+    local n = tableCount(BETTERLOGINDIALOG_StatusSources);
+    for (i = 0; i < n; i += 1) {
+        local source = BETTERLOGINDIALOG_StatusSources[i];
+        local text = source.statusText();
+        if (?text) {
+            return text;
+        }
+    }
+    return null;
+};
+
+@@ end

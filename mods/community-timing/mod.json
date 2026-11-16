@@ -1,0 +1,12 @@
+{
+  "name": "Community timing",
+  "id": "community-timing",
+  "version": 1,
+  "author": "turecross321",
+  "description": "Debug: logs (print, to the TTY output) how long each community request takes, and benchmarks the community screen: hold SELECT + L + R on it to go through every tab (cold, next page, previous page, warm) and log when the levels, thumbnails and everything else were in.",
+  "category": "debug",
+  "platforms": ["psvita"],
+  "entities": [],
+  "dependencies": ["mod-core", "toast"],
+  "repositoryUrl": "https://gitlab.com/soundshaper/soundshaper"
+}

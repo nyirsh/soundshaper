@@ -1,0 +1,32 @@
+# faster-community: only draw the level panels that are on the screen. A page has 12 panels in 6 columns and
+# about two and a half columns fit on the screen, but every panel was drawn every frame (each with three lines
+# of text, its thumbnail or loading spinner, its badges and buttons), costing frame time on the Vita.
+@@ find any-indent
+for (i=0;i<numPanels;i+=1) {
+    panel=parent.parent.getCurrentTab().results.panels[i];
+    local xPos=parent.minX+scrollPos+(i/2)*(parent.levelWidth+parent.levelSpacing);
+@@ replace
+local fcLeft=-parent.levelWidth-SW*2; // faster-community: what is on the screen, with room for outlines and shadows
+local fcRight=parent.parent.scrWidth+SW*2;
+for (i=0;i<numPanels;i+=1) {
+    panel=parent.parent.getCurrentTab().results.panels[i];
+    local xPos=parent.minX+scrollPos+(i/2)*(parent.levelWidth+parent.levelSpacing);
+    if (xPos<fcLeft || xPos>fcRight) {
+        continue; // faster-community: off the screen
+    }
+@@ end
+
+# A tab with no panels said "No results returned" while its first page was still coming too (after signing in, say, while
+# its request waits for the handshake): while the tab hasn't had its answer, the game's loading animation (as an album's
+# icon has it) is drawn there instead.
+@@ find any-indent
+if (numPanels == 0) {
+@@ replace
+if (numPanels == 0 && FASTERCOMMUNITY_TabLoading(parent.parent)) {
+    // faster-community: the loading animation (and not what follows for a tab with panels: Daily's draws its first one)
+    if (!?parent.fcLoadingAnim) {
+        parent.fcLoadingAnim = COMMONCOMMUNITYSTUFF_MakeAssetFetchAnimation(SW * 2.0);
+    }
+    parent.fcLoadingAnim.drawAndUpdate((right - left) / 2.0 + parent.minX + scrollPos, parent.cy, 0, drawList);
+} else if (numPanels == 0) {
+@@ end

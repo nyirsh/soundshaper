@@ -1,0 +1,7 @@
+# faster-fades: the menu fades to black before a level loads, easing by 1/131 a millisecond until it is 99% black: ~0.6 s.
+# By 1/50: ~0.23 s.
+@@ find any-indent
+this.niceExitData.fadePerc+=(1-this.niceExitData.fadePerc)*MATHUTIL_CalculateExponentialDecayReversed(1.0/131.0,msElapsed);
+@@ replace
+this.niceExitData.fadePerc+=(1-this.niceExitData.fadePerc)*MATHUTIL_CalculateExponentialDecayReversed(1.0/50.0,msElapsed); // faster-fades: was 1/131
+@@ end

@@ -1,0 +1,418 @@
+// SoundShaper next level (the next-album-level mod): a Next button on the win screen of a level in an album, a story record's
+// track or a community album's level, which starts the album's next level, as its own menu would have.
+//
+// The next level is started as the game starts the editor tutorial's next level from the one before: the win screen goes
+// to the menu launcher (as its Ok does), which starts the level instead of the menu (MenuLauncher.gm.edit). (Starting it
+// straight from the win screen, a level started from inside the one before, crashed the game.)
+//
+// The menu isn't there while a level is played (the game is a new process list), so what the album's levels are is kept
+// when one of them is started: the record's tracks (from the campaign screen's record player) or the album page's levels
+// (from the community screen's tab, when it is an album's). A level started some other way has no Next.
+//
+// A community level has to be downloaded first, which the button does (it says "Loading..." meanwhile). It is preloaded
+// while the win screen shows, so that Next starts it straight away; but not when the level was replayed (Retry, from the
+// win screen or the pause menu): someone after a better score replays it over and over, and needn't download the next one
+// each time. Nor while the leaderboard popup (the win screen's leaderboard button) has pages it hasn't loaded: looking
+// through them would wait behind the download, as the game sends one request at a time; a preload on its way when such a
+// leaderboard is opened is cancelled, and starts again once it is loaded, or closed. Leaving the win screen any other way
+// (Ok, Retry) cancels it too. Story levels are on the game's disc, and need nothing loaded ahead.
+
+global NEXTALBUMLEVEL_BUCKET = 7303; // the requests of the preload, which a purge of it cancels
+
+global NEXTALBUMLEVEL = {
+    album = null,       // { kind = "campaign" | "community", items = { ... }, index }
+    replayed = false,   // the level was replayed (Retry): no preload
+    pending = null,     // the level the menu launcher is to start instead of the menu: { kind, item, levelTable }
+    wanted = null,      // the level to preload, once nothing else waits (see NEXTALBUMLEVEL_PreloadTick)
+    preload = null      // { item, state, levelTable, waiter }
+};
+
+global NEXTALBUMLEVEL_ON_ITS_WAY = 1;
+global NEXTALBUMLEVEL_HERE = 2;
+
+global NEXTALBUMLEVEL_Log = function(text) {
+    GameSystem.trace("next-album-level: " + text);
+    print("next-album-level: " + text);
+};
+
+// ======================================================================================================================
+// what the album's levels are, kept when one of them is started
+
+// the campaign screen starts a track (campaignProc: its process, with its record player; groove: the track)
+global NEXTALBUMLEVEL_FromCampaign = function(campaignProc, groove) {
+    NEXTALBUMLEVEL.album = null;
+    NEXTALBUMLEVEL.replayed = false;
+    NEXTALBUMLEVEL_DropPreload();
+    if (!?campaignProc || !?campaignProc.recordPlayer || !?campaignProc.recordPlayer.grooves || !?groove) {
+        return;
+    }
+    local grooves = campaignProc.recordPlayer.grooves;
+    local items = {};
+    local index = -1;
+    for (i = 0; i < grooves.size; i += 1) {
+        local g = grooves[i];
+        if (!?g || !?g.trackData || !?g.levelFilename) {
+            continue;
+        }
+        if (g == groove) {
+            index = tableCount(items);
+        }
+        // what starting it takes, as the campaign screen starts it (CampaignScreenBase.gm playCurrentTrack)
+        items[tableCount(items)] = {
+            playMode = g.playMode, trackArtist = g.trackArtist, graphicArtist = g.graphicArtist, recordName = g.recordName,
+            trackName = g.trackData.trackName, baseFilename = g.trackData.baseFilename, levelUnlocks = g.levelUnlocks,
+            leaderboardURL = g.leaderboardURL, levelDirName = g.levelDirName, levelFilename = g.levelFilename,
+            fileArea = g.fileArea, isBside = g.isBside, isDLC = g.isDLC, packNumber = g.packNumber
+        };
+    }
+    if (index >= 0) {
+        NEXTALBUMLEVEL.album = { kind = "campaign", items = items, index = index };
+        NEXTALBUMLEVEL_Log("track " + index + " of " + tableCount(items) + " of " + groove.recordName);
+    }
+};
+
+// the level info popup starts a community level (callbackData: what Play gave its download)
+global NEXTALBUMLEVEL_FromCommunity = function(callbackData) {
+    NEXTALBUMLEVEL.album = null;
+    NEXTALBUMLEVEL.replayed = false;
+    NEXTALBUMLEVEL_DropPreload();
+    local proc = COMMONCOMMUNITYSTUFF_GetCommunityProcess();
+    if (!?proc || !?proc.getCurrentTab || !?callbackData || !?callbackData.levelVersionID) {
+        return;
+    }
+    local tab = proc.getCurrentTab();
+    if (!?tab || !?tab.albumID) {
+        return; // not an album's page
+    }
+    local items = {};
+    local index = -1;
+    local pages = { tab.results, tab.nextResults };
+    for (pg = 0; pg < 2; pg += 1) {
+        local page = pages[pg];
+        if (!?page || !?page.panels) {
+            continue;
+        }
+        local n = tableCount(page.panels);
+        for (i = 0; i < n; i += 1) {
+            local p = page.panels[i];
+            if (!?p || !?p.levelVersionID || (p.type != "level" && p.type != "activityLevel" && p.type != "queuedLevel")) {
+                continue;
+            }
+            if (p.levelVersionID == callbackData.levelVersionID && index < 0) {
+                index = tableCount(items);
+            }
+            // what starting it takes, as Play starts it (CommunityLevelInfoPopup.gm infoPopupCallback_playLevel)
+            items[tableCount(items)] = {
+                levelName = p.levelName, authorID = p.authorID, authorName = p.authorName, playCount = p.plays,
+                likeCount = p.likes, publishTime = p.publishTime, levelID = p.levelID, levelVersionID = p.levelVersionID,
+                difficulty = p.difficulty, panel = p
+            };
+        }
+    }
+    if (index >= 0) {
+        NEXTALBUMLEVEL.album = { kind = "community", items = items, index = index, communityProc = proc };
+        NEXTALBUMLEVEL_Log("level " + index + " of " + tableCount(items) + " of album " + tab.albumID);
+    }
+};
+
+// the level was replayed from its start (the win screen's or the pause menu's Retry)
+global NEXTALBUMLEVEL_Replayed = function() {
+    NEXTALBUMLEVEL.replayed = true;
+    NEXTALBUMLEVEL.wanted = null;
+    NEXTALBUMLEVEL_DropPreload();
+};
+
+// ======================================================================================================================
+// the win screen
+
+// the album's next level, when there is one to play, or null
+global NEXTALBUMLEVEL_NextItem = function() {
+    local a = NEXTALBUMLEVEL.album;
+    if (!?a || a.index + 1 >= tableCount(a.items)) {
+        return null;
+    }
+    local item = a.items[a.index + 1];
+    if (a.kind == "campaign") {
+        // as the campaign screen checks it: unlocked (finishing this one may have just unlocked it), and bought
+        if (!SAVEDATAHELPER_IsTrackAvailable(item.recordName, item.levelFilename, item.isBside)) {
+            return null;
+        }
+        if (?item.isDLC && item.isDLC && ?item.packNumber && !Network_IsDLCAvailable(item.packNumber)) {
+            return null;
+        }
+    } else if (!OnlineCoordinator_IsOnline()) {
+        return null;
+    }
+    return item;
+};
+
+// true when the level just finished is the album's (and not one started another way since)
+global NEXTALBUMLEVEL_IsCurrent = function() {
+    local a = NEXTALBUMLEVEL.album;
+    if (!?a) {
+        return false;
+    }
+    local data = SAVEDATAHELPER_GetLevelData();
+    local item = a.items[a.index];
+    if (a.kind == "campaign") {
+        return ?data && ?data.campaign && data.baseFilename == item.baseFilename;
+    }
+    return ?data && data.versionID == item.levelVersionID;
+};
+
+global NEXTALBUMLEVEL_HasNext = function() {
+    return NEXTALBUMLEVEL_IsCurrent() && ?NEXTALBUMLEVEL_NextItem();
+};
+
+// the win screen's buttons show (after its counting): the next community level is preloaded, unless it was replayed
+global NEXTALBUMLEVEL_WinShown = function() {
+    local a = NEXTALBUMLEVEL.album;
+    local item = NEXTALBUMLEVEL_NextItem();
+    if (!?item || a.kind != "community" || NEXTALBUMLEVEL.replayed || ?NEXTALBUMLEVEL.preload) {
+        if (NEXTALBUMLEVEL.replayed) {
+            NEXTALBUMLEVEL_Log("replayed: no preload");
+        }
+        return;
+    }
+    NEXTALBUMLEVEL.wanted = item;
+    NEXTALBUMLEVEL.quietMs = 0;
+    GAMEUPDATEDATA.registerAction({
+        update = function(msElapsed) {
+            return NEXTALBUMLEVEL_PreloadTick(msElapsed);
+        }
+    });
+};
+
+// leaving the win screen another way than Next
+global NEXTALBUMLEVEL_WinLeft = function() {
+    NEXTALBUMLEVEL.wanted = null;
+    NEXTALBUMLEVEL_DropPreload();
+};
+
+// true while the leaderboard popup is open with something of its leaderboard not loaded: loading, or a page after the
+// next one or before the previous one
+global NEXTALBUMLEVEL_LEADERBOARD_QUIET_MS = 300;
+global NEXTALBUMLEVEL_LeaderboardBusy = function() {
+    local popup = GameSystem.getProcess("Platformer_CommunityLevelInfoPopup");
+    if (!?popup) {
+        return false;
+    }
+    local d = popup.leaderboardData;
+    if (!?d || d.loading || !?d.currentPage || !?d.currentPage.numResults) {
+        return true;
+    }
+    return (?d.nextPage && ?d.nextPage.nextToken) || (?d.prevPage && ?d.prevPage.prevToken);
+};
+
+// each frame while the win screen wants its preload: started once the leaderboard popup (if it's open) has nothing left
+// to load, for NEXTALBUMLEVEL_LEADERBOARD_QUIET_MS; cancelled while it has. True once it isn't wanted any more.
+global NEXTALBUMLEVEL_PreloadTick = function(msElapsed) {
+    local item = NEXTALBUMLEVEL.wanted;
+    if (!?item || !?GameSystem.getProcess("Platformer_WinScreenProcess")) {
+        NEXTALBUMLEVEL.wanted = null;
+        return true;
+    }
+    local pre = NEXTALBUMLEVEL.preload;
+    if (NEXTALBUMLEVEL_LeaderboardBusy()) {
+        NEXTALBUMLEVEL.quietMs = 0;
+        if (?pre && pre.state == NEXTALBUMLEVEL_ON_ITS_WAY && !?pre.waiter) {
+            NEXTALBUMLEVEL_Log("the leaderboard is being looked through: the preload waits");
+            NEXTALBUMLEVEL_DropPreload();
+        }
+        return false;
+    }
+    if (?pre) {
+        return pre.state == NEXTALBUMLEVEL_HERE; // on its way, or here
+    }
+    NEXTALBUMLEVEL.quietMs += msElapsed;
+    if (NEXTALBUMLEVEL.quietMs >= NEXTALBUMLEVEL_LEADERBOARD_QUIET_MS) {
+        NEXTALBUMLEVEL_Download(item, null);
+    }
+    return false;
+};
+
+// ======================================================================================================================
+// the next community level's download: preloaded, or asked for by Next (waiter: what to do with it once it is here)
+
+global NEXTALBUMLEVEL_Download = function(item, waiter) {
+    local r = {};
+    Watermelon_ParseLevelObjectString(item.levelVersionID, r);
+    local pre = { item = item, state = NEXTALBUMLEVEL_ON_ITS_WAY, levelTable = null, errcode = 0, waiter = waiter,
+        sentMs = GameSystem.getMSAlive() };
+    NEXTALBUMLEVEL.preload = pre;
+    NEXTALBUMLEVEL_Log("downloading the next level (" + item.levelName + ")");
+    if (!Watermelon_GetLevelData(NEXTALBUMLEVEL_DownloadBack, pre, NEXTALBUMLEVEL_BUCKET, r.levelId, r.uploadId)) {
+        NEXTALBUMLEVEL_DownloadBack(pre, null, -1);
+    }
+};
+
+global NEXTALBUMLEVEL_DownloadBack = function(pre, levelTable, errcode) {
+    if (NEXTALBUMLEVEL.preload != pre) {
+        return; // dropped
+    }
+    NEXTALBUMLEVEL_Log("the next level is here in " + (GameSystem.getMSAlive() - pre.sentMs) + " ms (err " + errcode + ")");
+    pre.state = NEXTALBUMLEVEL_HERE;
+    pre.levelTable = levelTable;
+    pre.errcode = errcode;
+    local w = pre.waiter;
+    if (?w) {
+        pre.waiter = null;
+        w.execute(pre);
+    }
+};
+
+global NEXTALBUMLEVEL_DropPreload = function() {
+    if (?NEXTALBUMLEVEL.preload) {
+        if (NEXTALBUMLEVEL.preload.state == NEXTALBUMLEVEL_ON_ITS_WAY) {
+            NEXTALBUMLEVEL_Log("the next level's download is cancelled");
+            Watermelon_Purge(NEXTALBUMLEVEL_BUCKET);
+        }
+        NEXTALBUMLEVEL.preload = null;
+    }
+};
+
+// ======================================================================================================================
+// Next: starts the album's next level (winProc: the win screen's process; button: its Next button)
+
+// the Next button's label, and under it, while the next level is preloading, "Preloading...", and once it's here, "Ready"
+global NEXTALBUMLEVEL_ButtonDraw = function(drawList) {
+    local own = this.fcOwnDrawLabel;
+    this:own(drawList);
+    local pre = NEXTALBUMLEVEL.preload;
+    if (!this.isVisible() || this.isDisabled() || !?pre || ?pre.waiter) {
+        return;
+    }
+    local text = "Preloading...";
+    if (pre.state == NEXTALBUMLEVEL_HERE) {
+        if (pre.errcode != 0) {
+            return;
+        }
+        text = "Ready";
+    }
+    drawList.pushMatrix();
+    drawList.translate(this.cx, this.cy - this.parent.TEXT_HEIGHT * 1.5);
+    drawList.setColour("cory_grey");
+    FONTHELPER_SetNormalSmallFont(drawList);
+    drawList.printUntranslated(-this.w / 2.0, this.w / 2.0, 0, 0, text, SW * 0.8, TEXTALIGN_CENTER);
+    drawList.popMatrix();
+};
+
+global NEXTALBUMLEVEL_Go = function(winProc, button) {
+    local a = NEXTALBUMLEVEL.album;
+    local item = NEXTALBUMLEVEL_NextItem();
+    if (!?item) {
+        return;
+    }
+    if (a.kind == "campaign") {
+        a.index += 1;
+        NEXTALBUMLEVEL.replayed = false;
+        NEXTALBUMLEVEL_ToLauncher(winProc, { kind = "campaign", item = item });
+        return;
+    }
+
+    // a community level: once it's downloaded (the preload, or now)
+    NEXTALBUMLEVEL.wanted = null;
+    button.setIsDisabled(true);
+    button.text = _("Loading...");
+    local w = {
+        winProc = winProc, button = button, item = item,
+        execute = function(pre) {
+            NEXTALBUMLEVEL_Downloaded(this.winProc, this.button, this.item, pre);
+        }
+    };
+    local pre = NEXTALBUMLEVEL.preload;
+    if (?pre && pre.item == item && pre.state == NEXTALBUMLEVEL_HERE && pre.errcode == 0) {
+        NEXTALBUMLEVEL_Log("Next uses the preloaded level");
+        w.execute(pre);
+    } else if (?pre && pre.item == item && pre.state == NEXTALBUMLEVEL_ON_ITS_WAY) {
+        NEXTALBUMLEVEL_Log("Next waits for the preload");
+        pre.waiter = w;
+    } else {
+        NEXTALBUMLEVEL_DropPreload();
+        NEXTALBUMLEVEL_Download(item, w);
+    }
+};
+
+global NEXTALBUMLEVEL_Downloaded = function(winProc, button, item, pre) {
+    NEXTALBUMLEVEL.preload = null;
+    if (pre.errcode != 0 || !?pre.levelTable) {
+        // as Play does when its download fails
+        GenericOkDialogProcess("Error", "Download Failed", "Ok", {});
+        button.setIsDisabled(false);
+        button.text = "Next Level";
+        return;
+    }
+    local a = NEXTALBUMLEVEL.album;
+    a.index += 1;
+    NEXTALBUMLEVEL.replayed = false;
+    local r = {};
+    Watermelon_ParseLevelObjectString(item.levelVersionID, r);
+    // as Play sets it up (infoPopupCallback_playLevel)
+    SAVEDATAHELPER_SetLevelData({
+        trackName = item.levelName,
+        authorID = item.authorID,
+        artist = item.authorName,
+        versionID = item.levelVersionID,
+        levelID = item.levelID,
+        leaderboardURL = r.levelId,
+        playCount = item.playCount,
+        likeCount = item.likeCount,
+        publishTime = item.publishTime,
+        mode = "playOnline",
+        difficulty = item.difficulty,
+    });
+    Watermelon_LevelHearts_Get(callback_likeGetRequest, SAVEDATAHELPER_GetLevelData(), 7, r.levelId);
+    // (back in the menu, the community screen opens the first level's info popup, as it kept it: changing what it kept to
+    // this level's left the community screen empty and stuck once)
+    NEXTALBUMLEVEL_ToLauncher(winProc, { kind = "community", item = item, levelTable = pre.levelTable });
+};
+
+// leaves the win screen (as its Ok does) to the menu launcher, which starts the level pending instead of the menu
+global NEXTALBUMLEVEL_ToLauncher = function(winProc, pending) {
+    NEXTALBUMLEVEL.pending = pending;
+    NEXTALBUMLEVEL_Log("to the menu launcher, for the next level");
+    winProc.exitNicely({
+        execute = function() {
+            GameSystem.startNewProcessList("Platformer_MenuLauncher");
+        }
+    });
+};
+
+// the menu launcher: starts the level pending, if there is one (true), instead of the menu
+global NEXTALBUMLEVEL_Launch = function() {
+    local pending = NEXTALBUMLEVEL.pending;
+    NEXTALBUMLEVEL.pending = null;
+    if (!?pending) {
+        return false;
+    }
+    NEXTALBUMLEVEL_Log("starting the next level");
+    if (pending.kind == "campaign") {
+        NEXTALBUMLEVEL_StartCampaign(pending.item);
+    } else {
+        local proc = GameSystem.startNewProcessList("Platformer_Main", true);
+        GameSystem.runProcess("ControllerConfig");
+        proc.configure(null, null, "playOnline", null, null, pending.levelTable);
+    }
+    return true;
+};
+
+// as the campaign screen starts a track (CampaignScreenBase.gm playCurrentTrack)
+global NEXTALBUMLEVEL_StartCampaign = function(item) {
+    SAVEDATAHELPER_SetLevelData({
+        mode = item.playMode,
+        artist = item.trackArtist,
+        graphicArtist = item.graphicArtist,
+        recordName = item.recordName,
+        trackName = item.trackName,
+        playMode = item.playMode,
+        baseFilename = item.baseFilename,
+        levelUnlocks = item.levelUnlocks,
+        leaderboardURL = item.leaderboardURL,
+        campaign = true
+    });
+    GameMonkeyScript.setScriptCheckpoint();
+    local proc = GameSystem.startNewProcessList("Platformer_Main", true);
+    GameSystem.runProcess("ControllerConfig");
+    proc.configure(item.levelDirName, item.levelFilename, item.playMode);
+    proc.setFileArea(item.fileArea);
+};

@@ -1,0 +1,15 @@
+# leaderboard-empty: where the leaderboard's entries go, a line when its first page came back with none (nobody has
+# beaten the level yet), or when it couldn't be loaded.
+@@ before any-indent
+for (i = 0; i < this.leaderboardData.currentPage.numResults; i += 1) {
+@@ insert
+if (?this.leaderboardData.currentPage.numResults && this.leaderboardData.currentPage.numResults == 0
+    && !?this.leaderboardData.currentPage.prevToken) {
+    local emptyText = "Nobody has beaten this level yet.";
+    if (?this.leaderboardData.leaderboardFailed) {
+        emptyText = "The leaderboard couldn't be loaded.";
+    }
+    drawList.setColour("cory_white");
+    drawList.printUntranslated(0, this.RIGHT_PANEL_HALF_WIDTH - 2 * this.RIGHT_PANEL_SIDE_MARGIN, 0, 0, emptyText, this.TEXT_LEADERBOARD, TEXTALIGN_LEFT);
+}
+@@ end

@@ -1,0 +1,13 @@
+# faster-community: each frame of the campaign screen, the leaderboards of the record shown (and your entry on each) are
+# fetched in one request, so its leaderboard button's popup needs no requests of its own (see FASTERCOMMUNITY_CampaignInfoTick
+# in CommunityScreen.gm.edit, which is loaded with the main menu; this does nothing before it is).
+@@ after any-indent
+update=function(msElapsed) {
+    if (this.isPaused||!?this.origin) {
+        return;
+    }
+@@ insert
+if (?FASTERCOMMUNITY_CampaignInfoTick) {
+    FASTERCOMMUNITY_CampaignInfoTick(this); // faster-community
+}
+@@ end

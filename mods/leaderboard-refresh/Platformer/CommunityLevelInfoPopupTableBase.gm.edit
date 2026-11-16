@@ -1,0 +1,71 @@
+# leaderboard-refresh: a Refresh button (triangle, or touch it) between the leaderboard's Prev and Next buttons, which
+# become three columns. It loads the first page and your entry again, as the popup does when it opens, and is greyed out
+# while the leaderboard loads or offline.
+
+# Prev and Next a third of the panel each, at its sides
+@@ find any-indent
+this.pageLeftButton = this.addButton(this.PANEL_HALF_WIDTH + this.RIGHT_PANEL_HALF_WIDTH / 4.0, this.BUTTON_HEIGHT / 2.0, this.RIGHT_PANEL_HALF_WIDTH / 2.0, this.BUTTON_HEIGHT, JOYSTICK0_L1, _("Prev"));
+@@ replace
+this.pageLeftButton = this.addButton(this.PANEL_HALF_WIDTH + this.RIGHT_PANEL_HALF_WIDTH / 6.0, this.BUTTON_HEIGHT / 2.0, this.RIGHT_PANEL_HALF_WIDTH / 3.0, this.BUTTON_HEIGHT, JOYSTICK0_L1, _("Prev")); // leaderboard-refresh: was half the panel
+@@ end
+
+@@ find any-indent
+this.pageRightButton = this.addButton(this.PANEL_HALF_WIDTH + 3.0 * this.RIGHT_PANEL_HALF_WIDTH / 4.0, this.BUTTON_HEIGHT / 2.0, this.RIGHT_PANEL_HALF_WIDTH / 2.0, this.BUTTON_HEIGHT, JOYSTICK0_R1, _("Next"));
+@@ replace
+this.pageRightButton = this.addButton(this.PANEL_HALF_WIDTH + 5.0 * this.RIGHT_PANEL_HALF_WIDTH / 6.0, this.BUTTON_HEIGHT / 2.0, this.RIGHT_PANEL_HALF_WIDTH / 3.0, this.BUTTON_HEIGHT, JOYSTICK0_R1, _("Next")); // leaderboard-refresh: was half the panel
+@@ end
+
+# two dividers between the three, where there was one between the two
+@@ find any-indent
+// right button shadow (always only two buttons)
+drawList.translate(this.parent.PANEL_HALF_WIDTH + this.parent.RIGHT_PANEL_HALF_WIDTH/2.0, 0);
+drawList.drawTextureByHandle(
+    -this.parent.SHADOW_VERT_WIDTH / 2.0, -this.parent.BUTTON_HEIGHT / 2.0,
+    this.parent.SHADOW_VERT_WIDTH / 2.0, -this.parent.BUTTON_HEIGHT / 2.0,
+    this.parent.SHADOW_VERT_WIDTH / 2.0, this.parent.BUTTON_HEIGHT / 2.0,
+    -this.parent.SHADOW_VERT_WIDTH / 2.0, this.parent.BUTTON_HEIGHT / 2.0,
+    this._buttonShadowTexture
+);
+@@ replace
+// right button shadows (leaderboard-refresh: three buttons, so two)
+drawList.translate(this.parent.PANEL_HALF_WIDTH + this.parent.RIGHT_PANEL_HALF_WIDTH/3.0, 0);
+for (refreshDivider = 0; refreshDivider < 2; refreshDivider += 1) {
+    drawList.drawTextureByHandle(
+        -this.parent.SHADOW_VERT_WIDTH / 2.0, -this.parent.BUTTON_HEIGHT / 2.0,
+        this.parent.SHADOW_VERT_WIDTH / 2.0, -this.parent.BUTTON_HEIGHT / 2.0,
+        this.parent.SHADOW_VERT_WIDTH / 2.0, this.parent.BUTTON_HEIGHT / 2.0,
+        -this.parent.SHADOW_VERT_WIDTH / 2.0, this.parent.BUTTON_HEIGHT / 2.0,
+        this._buttonShadowTexture
+    );
+    drawList.translate(this.parent.RIGHT_PANEL_HALF_WIDTH/3.0, 0);
+}
+@@ end
+
+# the Refresh button, in the middle, drawn as Prev and Next are
+@@ before any-indent
+this.setupButtonsAfterInit();
+@@ insert
+this.refreshButton = this.addButton(this.PANEL_HALF_WIDTH + this.RIGHT_PANEL_HALF_WIDTH / 2.0, this.BUTTON_HEIGHT / 2.0, this.RIGHT_PANEL_HALF_WIDTH / 3.0, this.BUTTON_HEIGHT, JOYSTICK0_TRIANGLE, _("Refresh"));
+this.refreshButton.onButtonRelease = function() {
+    local d = this.parent.leaderboardData;
+    if (this.isDisabled() || !OnlineCoordinator_IsOnline() || !OnlineCoordinator_HasChatPermissions() || d.loading || !?d.url) {
+        return;
+    }
+    d.loading = true;
+    d.prevPage.results = {};
+    d.prevPage.numResults = 0;
+    d.nextPage.results = {};
+    d.nextPage.numResults = 0;
+    d.currentPage.queryTable.from = null;
+    d.currentPage.queryTable.to = null;
+    d.myRanking = {};
+    Watermelon_Leaderboard_Page(infoPopupCallback_getLeaderboardFirst, d, this.parent.REQUEST_BUCKET, d.url, "count=" + this.parent.NUM_NAMES);
+    Watermelon_Leaderboard_Near(infoPopupCallback_getMyRank, d.myRanking, this.parent.REQUEST_BUCKET, d.url, Watermelon_GetUserIdentityId(), "count=0");
+};
+// drawn as the Next button is, greyed out while it can't be used
+this.refreshButton.drawLabel = function(drawList) {
+    this.setIsDisabled(this.parent.leaderboardData.loading || !OnlineCoordinator_IsOnline());
+    local pageDraw = this.parent.pageRightButton.drawLabel;
+    this:pageDraw(drawList);
+};
+@@ end

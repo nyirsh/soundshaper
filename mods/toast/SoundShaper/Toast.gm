@@ -11,6 +11,10 @@
 //   TOAST_ShowTitled(title, text, ms, options)
 //                                       the same, with a bold title above the text (text may be null); options:
 //                                       fadeIn = false, onShown() (see below)
+//   TOAST_ShowLive(title, text)         queues a live toast, which stays until TOAST_EndLive, and whose title and text can
+//                                       change while it shows (a running count, a timer); returns it (or null, refused)
+//   TOAST_SetLive(toast, title, text)   changes a live toast's title and text (its box is sized again; it doesn't shrink)
+//   TOAST_EndLive(toast)                lets a live toast fade out
 //   TOAST_Clear()                       removes the toast being shown and those waiting
 //   TOAST_IsShowing()                   whether a toast is on screen
 //
@@ -25,6 +29,7 @@ global TOAST_MIN_MS = 1000;
 global TOAST_MAX_QUEUED = 16;
 global TOAST_READY_DELAY_MS = 500;  // after the main menu (or a level) has started, before the first toast
 global TOAST_MAX_WORD = 24;         // the longest run of characters without a space a toast shows unbroken (see TOAST_Text)
+global TOAST_LIVE_MS = 1000000000.0; // a live toast's time, until it is ended
 
 global TOAST;
 if (!?TOAST) {
@@ -120,6 +125,9 @@ if (!?TOAST) {
         layout = function(drawList, toast) {
             local width = 0.0;
             local height = 0.0;
+            if (?toast.shadow) {
+                toast.shadow.unload(); // sized again (a live toast's text changed)
+            }
             if (?toast.title) {
                 FONTHELPER_SetBoldSmallFont(drawList);
                 toast.titleBox = this.measure(drawList, toast.title);
@@ -139,6 +147,11 @@ if (!?TOAST) {
                 height += toast.textBox.height;
             }
 
+            // a live toast's box doesn't shrink as its text changes, so it doesn't jitter
+            if (?toast.widest && toast.widest > width) {
+                width = toast.widest;
+            }
+            toast.widest = width;
             local boxWidth = this.SHAPE_PADDING * 2.0 + width;
             local boxHeight = this.SHAPE_PADDING * 2.0 + height;
             toast.shape = VIDEOHELPER_DrawFilledRoundedRectCentered(null, 0, 0, 0, boxWidth, boxHeight, 0.2);
@@ -172,7 +185,8 @@ if (!?TOAST) {
             local scale = 1.0 / this.SCREEN_HEIGHT;
             drawList.scale(scale, scale);
 
-            if (!?toast.shape) {
+            if (!?toast.shape || toast.relayout) {
+                toast.relayout = false;
                 this.layout(drawList, toast);
             }
             toast.drawn = true;
@@ -289,6 +303,51 @@ global TOAST_ShowTitled = function(title, text, ms, options) {
 // or too many waiting.
 global TOAST_Show = function(text, ms) {
     return TOAST_ShowTitled(null, text, ms);
+};
+
+// Queues a live toast: shown until TOAST_EndLive, with a title and text that TOAST_SetLive can change while it shows.
+// Returns it, to pass to those, or null when it is refused.
+global TOAST_ShowLive = function(title, text) {
+    global TOAST;
+    title = TOAST_Text(title);
+    text = TOAST_Text(text);
+    if ((!?title && !?text) || TOAST.tail - TOAST.head >= TOAST_MAX_QUEUED) {
+        return null;
+    }
+    local toast = { title = title, text = text, ms = TOAST_LIVE_MS, timer = 0.0, drawn = false, fadeIn = true,
+        options = null, shownCalled = false, live = true, relayout = false };
+    TOAST.queue[TOAST.tail] = toast;
+    TOAST.tail += 1;
+    return toast;
+};
+
+// Changes a live toast's title and text (either may be null, not both)
+global TOAST_SetLive = function(toast, title, text) {
+    if (!?toast || !?toast.live) {
+        return;
+    }
+    title = TOAST_Text(title);
+    text = TOAST_Text(text);
+    if (!?title && !?text) {
+        return;
+    }
+    if (title != toast.title || text != toast.text) {
+        toast.title = title;
+        toast.text = text;
+        toast.relayout = true;
+    }
+};
+
+// Lets a live toast fade out (over half a second), or drops it, when it isn't on screen yet
+global TOAST_EndLive = function(toast) {
+    if (!?toast || !?toast.live || ?toast.ending) {
+        return;
+    }
+    toast.ending = true;
+    toast.ms = toast.timer + 500.0;
+    if (toast.ms < 500.0) {
+        toast.ms = 500.0;
+    }
 };
 
 // Removes the toast on screen and the ones waiting

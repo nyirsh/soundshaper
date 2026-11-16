@@ -1,0 +1,2117 @@
+// SoundShaper faster community (the faster-community mod): its helpers, loaded by mod-core when the game starts, on every
+// platform. The game's community screens call them from the edits of this mod (Platformer/MainMenu5/*.gm.edit for the
+// PS Vita, Platformer/MainMenu5PS3/*.gm.edit for the PS3, PS4 and Vita TV, and the shared Platformer/*.gm.edit), and they
+// wrap some of the game's Watermelon_* functions (each request a community screen sends goes through them).
+
+// the community screen's process: the PS Vita's (MainMenu5), or the other platforms' (MainMenu5PS3), or null
+global FASTERCOMMUNITY_CommunityProcess = function() {
+    local proc = GameSystem.getProcess("Platformer_MainMenu5_CommunityScreen");
+    if (!?proc) {
+        proc = GameSystem.getProcess("Platformer_MainMenu5PS3_CommunityScreen");
+    }
+    return proc;
+};
+
+// faster-community: true while a tab's first request should wait for server-api-client's handshake: the game is
+// signed in to the server (Watermelon_IsOnline, which comes seconds before OnlineCoordinator_IsOnline, which
+// server-api-client waits for), and server-api-client hasn't started, or finished, its compatibility check and
+// handshake. Called each frame the request waits; the wait is cut off after FASTERCOMMUNITY_HANDSHAKE_WAIT_MS, and
+// starts over once the handshake is done or failed. Logs how long it waited (print, as community-timing does).
+global FASTERCOMMUNITY_HANDSHAKE_WAIT_MS = 15000;
+global FASTERCOMMUNITY_HandshakeWaitedMs = 0;
+global FASTERCOMMUNITY_HandshakeWaiting = false;
+global FASTERCOMMUNITY_HandshakeOcAtMs = -1;
+global FASTERCOMMUNITY_WaitForHandshake = function(proc, msElapsed) {
+    global SERVERAPI;
+    local why = null;
+    if (!?SERVERAPI) {
+        why = "no server-api-client";
+    } else if (SERVERAPI.serverState == SERVERAPI_SERVER_AVAILABLE) {
+        why = "handshake done";
+    } else if (SERVERAPI.serverState == SERVERAPI_SERVER_UNSUPPORTED) {
+        why = "server has no API";
+    } else if (FASTERCOMMUNITY_HandshakeWaitedMs >= FASTERCOMMUNITY_HANDSHAKE_WAIT_MS) {
+        why = "gave up";
+    }
+    if (?why) {
+        if (FASTERCOMMUNITY_HandshakeWaiting) {
+            print("faster-community: first request waited " + FASTERCOMMUNITY_HandshakeWaitedMs + " ms (" + why
+                + "; OnlineCoordinator online after " + FASTERCOMMUNITY_HandshakeOcAtMs + " ms)");
+            global FASTERCOMMUNITY_HandshakeWaiting = false;
+        }
+        if (why != "gave up") {
+            global FASTERCOMMUNITY_HandshakeWaitedMs = 0;
+        }
+        if (why == "handshake done") {
+            FASTERCOMMUNITY_StartAll(proc); // every tab's first page in one request, this one's included
+        }
+        return false;
+    }
+    if (!FASTERCOMMUNITY_HandshakeWaiting) {
+        print("faster-community: first request waits for the handshake (OnlineCoordinator online="
+            + OnlineCoordinator_IsOnline() + ")");
+        global FASTERCOMMUNITY_HandshakeWaiting = true;
+        global FASTERCOMMUNITY_HandshakeOcAtMs = -1;
+    }
+    if (FASTERCOMMUNITY_HandshakeOcAtMs < 0 && OnlineCoordinator_IsOnline()) {
+        global FASTERCOMMUNITY_HandshakeOcAtMs = FASTERCOMMUNITY_HandshakeWaitedMs;
+    }
+    global FASTERCOMMUNITY_HandshakeWaitedMs = FASTERCOMMUNITY_HandshakeWaitedMs + msElapsed;
+    return true;
+};
+// faster-community: true while the screen's current tab hasn't had its page yet (it is on its way, or about to be asked
+// for), and the game is signed in to the server: not offline, where the tab has nothing to wait for.
+global FASTERCOMMUNITY_TabLoading = function(proc) {
+    local tab = proc.getCurrentTab();
+    if (!?tab || !Watermelon_IsOnline() || proc.currentTab == proc.DOWNLOADS_BUTTON_INDEX) {
+        return false;
+    }
+    return tab.status == proc.NO_REQUEST || tab.status == proc.WAITING_FOR_RESPONSE;
+};
+
+// faster-community: asks for the thumbnails of the panels in results that haven't asked yet. Used for a page as soon
+// as it arrives, so thumbnails don't wait for the slide-in to settle.
+global FASTERCOMMUNITY_RequestScreenshots=function(results, tabID) {
+    local proc=FASTERCOMMUNITY_CommunityProcess();
+    if (!?proc || !?results || !?results.panels) {
+        return;
+    }
+    local numPanels=tableCount(results.panels);
+    for (i=0;i<numPanels;i+=1) {
+        local panel=results.panels[i];
+        if (?panel && ?panel.requestScreenshot && panel.screenshotStatus==proc.NO_REQUEST) {
+            panel.requestScreenshot(tabID);
+        }
+    }
+};
+
+// faster-community: slides the page now shown in, from the right (next page) or the left (previous page), as
+// callback_levelRequestNext / callback_levelRequestPrev did once the page after it had been fetched.
+global FASTERCOMMUNITY_SlideInPage=function(proc, fromRight) {
+    local tab=proc.getCurrentTab();
+    tab.selectedIndex=-1;
+    proc.sidePanel.setIsDisabled(true);
+    local done={
+        proc=proc,
+        func=function() {
+            this.proc.levelSelector.state.changeState(this.proc.levelSelector.IDLE_STATE);
+            this.proc.sidePanel.setIsDisabled(false);
+        }
+    };
+    if (fromRight) {
+        tab.scrollPos=proc.scrWidth;
+        proc.scrollAction.unreset(-proc.levelSelector.minX+proc.sidePanel.tabWidth+proc.levelSelector.levelSpacing,false,done);
+    } else {
+        tab.scrollPos=-proc.levelSelector.getMaxScrollPos(proc.currentTab)-1.3*proc.scrWidth;
+        proc.scrollAction.reset(false,done);
+    }
+    proc.scrollAction.paused=null;
+};
+
+// faster-community: one fetch per thumbnail. A page often has the same level more than once (the activity feed has
+// a level once for each thing done with it), and each panel asked for its thumbnail, before the first one was back,
+// so each was a fetch of its own (~0.9 s each, one at a time, on the Vita). Now the others wait for the first, and
+// then ask again, which the engine answers from its cache straight away, with a texture of their own.
+global FASTERCOMMUNITY_ThumbsOnTheirWay = {};
+global FASTERCOMMUNITY_ThumbKey = function(levelId, uploadId) {
+    local key = "" + levelId;
+    if (?uploadId) {
+        key = key + "/" + uploadId;
+    }
+    return key;
+};
+global FASTERCOMMUNITY_GetLevelThumbnail = function(cb, data, bucket, levelId, uploadId) {
+    if (!?levelId) {
+        return FASTERCOMMUNITY_EngineGetLevelThumbnail(cb, data, bucket, levelId, uploadId);
+    }
+    local key = FASTERCOMMUNITY_ThumbKey(levelId, uploadId);
+    local first = FASTERCOMMUNITY_ThumbsOnTheirWay[key];
+    if (?first) {
+        first.others[tableCount(first.others)] = { cb = cb, data = data, bucket = bucket };
+        return true;
+    }
+    first = { key = key, cb = cb, data = data, levelId = levelId, uploadId = uploadId, others = {} };
+    FASTERCOMMUNITY_ThumbsOnTheirWay[key] = first;
+    local ok = FASTERCOMMUNITY_EngineGetLevelThumbnail(FASTERCOMMUNITY_ThumbBack, first, bucket, levelId, uploadId);
+    if (!ok) {
+        FASTERCOMMUNITY_ThumbsOnTheirWay[key] = null;
+    }
+    return ok;
+};
+global FASTERCOMMUNITY_ThumbBack = function(first, texture, serverMessage) {
+    FASTERCOMMUNITY_ThumbsOnTheirWay[first.key] = null;
+    local f = first.cb;
+    if (?f) {
+        f(first.data, texture, serverMessage);
+    }
+    local n = tableCount(first.others);
+    for (i = 0; i < n; i += 1) {
+        local o = first.others[i];
+        if (!FASTERCOMMUNITY_GetLevelThumbnail(o.cb, o.data, o.bucket, first.levelId, first.uploadId)) {
+            local g = o.cb;
+            if (?g) {
+                g(o.data, null, null);
+            }
+        }
+    }
+};
+if (!?FASTERCOMMUNITY_EngineGetLevelThumbnail) {
+    global FASTERCOMMUNITY_EngineGetLevelThumbnail = Watermelon_GetLevelThumbnail;
+    global Watermelon_GetLevelThumbnail = FASTERCOMMUNITY_GetLevelThumbnail;
+}
+
+// faster-community: a page request the same as one already on its way (the same callback, the same table to fill and
+// the same query) isn't sent again: its answer would fill the same table with the same thing. The first visit to
+// Online Albums asked for the album list twice, a frame apart, so it built the album panels twice and checked every
+// album's completion twice: 3 extra requests, ~2 s on the Vita, where requests go one at a time at ~0.7 s each
+// (measured with community-timing; the game's own recordings show it asking 4 times, without any mod).
+global FASTERCOMMUNITY_PagesOnTheirWay = {};
+global FASTERCOMMUNITY_NextPageID = 0;
+global FASTERCOMMUNITY_Str = function(v) {
+    if (!?v) {
+        return "";
+    }
+    return "" + v;
+};
+// true when this one is on its way already; otherwise the table to send it with
+global FASTERCOMMUNITY_PageStart = function(cb, data, key) {
+    foreach (p in FASTERCOMMUNITY_PagesOnTheirWay) {
+        if (p.cb == cb && p.data == data && p.key == key) {
+            return null;
+        }
+    }
+    local w = { cb = cb, data = data, key = key, id = FASTERCOMMUNITY_NextPageID };
+    local nextID = FASTERCOMMUNITY_NextPageID + 1;
+    global FASTERCOMMUNITY_NextPageID = nextID;
+    FASTERCOMMUNITY_PagesOnTheirWay[w.id] = w;
+    return w;
+};
+global FASTERCOMMUNITY_PageBack = function(w, results, errCode, extra) {
+    FASTERCOMMUNITY_PagesOnTheirWay[w.id] = null;
+    if (?w.albumsQ && errCode == 0 && ?results) {
+        global FASTERCOMMUNITY_RecentAlbums = { q = w.albumsQ, page = results, atMs = GameSystem.getMSAlive() };
+    }
+    // the page's thumbnail atlas, from a server that knows faster-community, for the panels the callback makes from it
+    // (WATERMELONHELPER_GetCommunityObjectTableFromWatermelonResponse calls FASTERCOMMUNITY_UseAtlas)
+    local atlas = null;
+    if (?results && errCode == 0) {
+        atlas = results.fcAtlas;
+    }
+    global FASTERCOMMUNITY_PendingAtlas = atlas;
+    local f = w.cb;
+    if (?f) {
+        f(w.data, results, errCode, extra);
+    }
+    global FASTERCOMMUNITY_PendingAtlas = null;
+};
+
+// faster-community: a page's thumbnails as one image, an atlas, from a server that knows faster-community (soundshapesserver:
+// ThumbnailAtlasService): one request instead of one per thumbnail, which on the Vita is ~0.7 s each, one at a time. The
+// page's answer has fcAtlas = { id, cols, rows, cells }: cell i, from the top left a row at a time, is the thumbnail of the
+// level cells[i]. Panels whose level is in it ask for the atlas instead of their thumbnail (once for all of them, when the
+// first one asks, which is when the page is shown), and draw their cell of it. If it can't be had, they ask for their own.
+global FASTERCOMMUNITY_PendingAtlas = null;
+global FASTERCOMMUNITY_ATLAS_NOT_ASKED = 0;
+global FASTERCOMMUNITY_ATLAS_ON_ITS_WAY = 1;
+global FASTERCOMMUNITY_ATLAS_HERE = 2;
+global FASTERCOMMUNITY_ATLAS_FAILED = 3;
+
+global FASTERCOMMUNITY_UseAtlas = function(panels) {
+    local atlas = FASTERCOMMUNITY_PendingAtlas;
+    if (!?atlas || !?atlas.id || !?atlas.cells || !?atlas.cols || !?atlas.rows || !?panels) {
+        return;
+    }
+    local cellOf = {};
+    local n = tableCount(atlas.cells);
+    for (i = 0; i < n; i += 1) {
+        cellOf[atlas.cells[i]] = i;
+    }
+    // the same atlas again (the page made again, say) shares the one already asked for, or here
+    local holder = FASTERCOMMUNITY_AtlasHolders[atlas.id];
+    if (!?holder || holder.status == FASTERCOMMUNITY_ATLAS_FAILED) {
+        holder = {
+            id = atlas.id, cols = atlas.cols, rows = atlas.rows, url = atlas.url,
+            status = FASTERCOMMUNITY_ATLAS_NOT_ASKED, texture = null, panels = {}, shapes = 0, tab = 0
+        };
+        FASTERCOMMUNITY_AtlasHolders[atlas.id] = holder;
+    }
+    local np = tableCount(panels);
+    for (i = 0; i < np; i += 1) {
+        local p = panels[i];
+        if (!?p || !?p.requestScreenshot) {
+            continue;
+        }
+        if (p.type == "album") {
+            // an album's icon (an atlas with a url): its requestScreenshot also checks the album's completion, so it
+            // stays, and asks for the atlas (WatermelonHelperNew.gm.edit) instead of the album's own icon
+            if (!?holder.url || !?p.albumID || !?cellOf[p.albumID]) {
+                continue;
+            }
+            p.fcAtlasCell = cellOf[p.albumID];
+            p.fcOwnRequestScreenshot = FASTERCOMMUNITY_AlbumOwnIcon;
+        } else {
+            local level = FASTERCOMMUNITY_PanelLevel(p);
+            if (?holder.url || !?level || !?cellOf[level]) {
+                continue;
+            }
+            p.fcAtlasCell = cellOf[level];
+            p.fcOwnRequestScreenshot = p.requestScreenshot;
+            p.requestScreenshot = FASTERCOMMUNITY_AtlasPanelRequestScreenshot;
+        }
+        p.fcAtlas = holder;
+        p.fcOwnUnloadScreenshot = p.unloadScreenshot;
+        p.unloadScreenshot = FASTERCOMMUNITY_AtlasPanelUnloadScreenshot;
+        holder.panels[tableCount(holder.panels)] = p;
+    }
+};
+
+// the atlases asked for, or here, by id
+global FASTERCOMMUNITY_AtlasHolders = {};
+
+// an album panel's own icon, for when its atlas can't be had (as its requestScreenshot asks for it)
+global FASTERCOMMUNITY_AlbumOwnIcon = function(tab) {
+    if (Watermelon_GetContentImage(callback_textureFetch, this, 77, this.thumbnailURL)) {
+        this.screenshotStatus = this.parent.parent.WAITING_FOR_RESPONSE;
+    }
+    return true;
+};
+
+// a panel's requestScreenshot, for one in an atlas
+global FASTERCOMMUNITY_AtlasPanelRequestScreenshot = function(tab) {
+    local h = this.fcAtlas;
+    if (h.status == FASTERCOMMUNITY_ATLAS_FAILED) {
+        local own = this.fcOwnRequestScreenshot;
+        return this:own(tab);
+    }
+    local proc = this.parent.parent;
+    if (h.status == FASTERCOMMUNITY_ATLAS_HERE) {
+        if (!?this.fcAtlasShape) {
+            FASTERCOMMUNITY_AtlasShape(this, h);
+        }
+        this.screenshotStatus = proc.RESPONSE_RECEIVED;
+        return true;
+    }
+    this.screenshotStatus = proc.WAITING_FOR_RESPONSE;
+    FASTERCOMMUNITY_AtlasFetch(h, tab);
+    return true;
+};
+
+// asks for atlas h, when it hasn't been asked for
+global FASTERCOMMUNITY_AtlasFetch = function(h, tab) {
+    if (h.status != FASTERCOMMUNITY_ATLAS_NOT_ASKED) {
+        return;
+    }
+    h.status = FASTERCOMMUNITY_ATLAS_ON_ITS_WAY;
+    h.tab = tab;
+    // album icons from the atlas's url, as an album's icon; level thumbnails as the thumbnail of the level "fcatlas"
+    local asked = false;
+    if (?h.url) {
+        asked = Watermelon_GetContentImage(FASTERCOMMUNITY_AtlasBack, h, 77, h.url);
+    } else {
+        asked = Watermelon_GetLevelThumbnail(FASTERCOMMUNITY_AtlasBack, h, tab, "fcatlas", h.id);
+    }
+    if (!asked) {
+        FASTERCOMMUNITY_AtlasBack(h, null, null);
+    }
+};
+
+// faster-community: the next page's thumbnails, ahead, once the page shown has its own: its page and its thumbnails, and
+// no other page, batch or level info on its way. Before the page's level info (FASTERCOMMUNITY_InfoTick waits for it):
+// paging through pages wants the next one's thumbnails first; a level picked before its info is here gets its own.
+// They are one request, the next page's atlas (fetching each of its thumbnails ahead was tried and dropped: 12 requests,
+// one at a time, held up whatever you did next by ~10 s); then going to the next page shows them straight away.
+global FASTERCOMMUNITY_NEXT_ATLAS_QUIET_MS = 0;
+
+// true while the next page of tab has a thumbnail atlas not yet asked for, or on its way
+global FASTERCOMMUNITY_NextAtlasPending = function(tab) {
+    if (!?tab.nextResults || !?tab.nextResults.panels) {
+        return false;
+    }
+    local n = tableCount(tab.nextResults.panels);
+    for (j = 0; j < n; j += 1) {
+        local p = tab.nextResults.panels[j];
+        if (?p && ?p.fcAtlas && !?p.fcAtlas.url && (p.fcAtlas.status == FASTERCOMMUNITY_ATLAS_NOT_ASKED
+                || p.fcAtlas.status == FASTERCOMMUNITY_ATLAS_ON_ITS_WAY)) {
+            return true;
+        }
+    }
+    return false;
+};
+global FASTERCOMMUNITY_NextAtlasQuietMs = 0;
+global FASTERCOMMUNITY_NextAtlasTick = function(proc, msElapsed) {
+    local busy = !FASTERCOMMUNITY_CommunityShowing(proc) || FASTERCOMMUNITY_Info.sending > 0
+        || FASTERCOMMUNITY_Start.state == FASTERCOMMUNITY_START_ON_ITS_WAY || FASTERCOMMUNITY_Profile.state == FASTERCOMMUNITY_START_ON_ITS_WAY
+        || tableCount(FASTERCOMMUNITY_PagesOnTheirWay) > 0;
+    local tab = null;
+    if (!busy) {
+        tab = proc.getCurrentTab();
+        busy = !?tab || tab.status != proc.RESPONSE_RECEIVED || !?tab.results || !?tab.results.panels || !?tab.nextResults
+            || !?tab.nextResults.panels;
+    }
+    if (!busy) {
+        local n = tableCount(tab.results.panels);
+        for (i = 0; i < n && !busy; i += 1) {
+            local p = tab.results.panels[i];
+            if (!?p || !?p.requestScreenshot) {
+                continue;
+            }
+            // its thumbnail
+            busy = p.screenshotStatus == proc.NO_REQUEST || p.screenshotStatus == proc.WAITING_FOR_RESPONSE;
+        }
+    }
+    if (busy) {
+        global FASTERCOMMUNITY_NextAtlasQuietMs = 0;
+        return;
+    }
+    global FASTERCOMMUNITY_NextAtlasQuietMs = FASTERCOMMUNITY_NextAtlasQuietMs + msElapsed;
+    if (FASTERCOMMUNITY_NextAtlasQuietMs < FASTERCOMMUNITY_NEXT_ATLAS_QUIET_MS) {
+        return;
+    }
+    local n = tableCount(tab.nextResults.panels);
+    for (i = 0; i < n; i += 1) {
+        local p = tab.nextResults.panels[i];
+        if (?p && ?p.fcAtlas && p.fcAtlas.status == FASTERCOMMUNITY_ATLAS_NOT_ASKED && !?p.fcAtlas.url) {
+            print("faster-community: the next page's thumbnail atlas, ahead");
+            FASTERCOMMUNITY_AtlasFetch(p.fcAtlas, proc.currentTab);
+            global FASTERCOMMUNITY_NextAtlasQuietMs = 0;
+            return; // one at a time
+        }
+    }
+};
+
+global FASTERCOMMUNITY_AtlasBack = function(h, texture, serverMessage) {
+    local kind = "thumbnail";
+    if (?h.url) {
+        kind = "album icon";
+    }
+    if (!?texture || !texture.isValid()) {
+        print("faster-community: the " + kind + " atlas couldn't be had (" + tableCount(h.panels) + " panels ask for their own): " + h.id);
+        // the panels that were waiting for it ask for their own thumbnails
+        h.status = FASTERCOMMUNITY_ATLAS_FAILED;
+        local n = tableCount(h.panels);
+        for (i = 0; i < n; i += 1) {
+            local p = h.panels[i];
+            if (p.screenshotStatus == p.parent.parent.WAITING_FOR_RESPONSE) {
+                p.screenshotStatus = p.parent.parent.NO_REQUEST;
+                local own = p.fcOwnRequestScreenshot;
+                p:own(h.tab);
+            }
+        }
+        return;
+    }
+    h.status = FASTERCOMMUNITY_ATLAS_HERE;
+    h.texture = texture;
+    print("faster-community: the " + kind + " atlas is here, for " + tableCount(h.panels) + " panels");
+    local n = tableCount(h.panels);
+    for (i = 0; i < n; i += 1) {
+        local p = h.panels[i];
+        FASTERCOMMUNITY_AtlasShape(p, h);
+        p.screenshotStatus = p.parent.parent.RESPONSE_RECEIVED;
+    }
+};
+
+// the panel's cell of the atlas, as a quad of the screenshot's size around 0, 0. Texture coordinates go from 0 to the
+// texture's extent, left to right and bottom to top (as the game's own textured shapes have them)
+global FASTERCOMMUNITY_AtlasShape = function(p, h) {
+    local ex = 1.0;
+    local ey = 1.0;
+    local ext = h.texture.getTextureExt();
+    if (?ext) {
+        ex = ext.x;
+        ey = ext.y;
+    }
+    local cols = MATH_INT(h.cols);  // numbers from JSON may be floats
+    local cell = MATH_INT(p.fcAtlasCell);
+    local col = cell % cols;
+    local row = cell / cols;
+    local u0 = ex * MATH_REAL(col) / MATH_REAL(h.cols);
+    local u1 = ex * MATH_REAL(col + 1) / MATH_REAL(h.cols);
+    local vTop = ey * (1.0 - MATH_REAL(row) / MATH_REAL(h.rows));
+    local vBottom = ey * (1.0 - MATH_REAL(row + 1) / MATH_REAL(h.rows));
+    // made as the game's own editor screen makes the shape it draws a level's thumbnail with (EditScreen2NGP.gm,
+    // drawn with drawShapeWithTexture): a 4 point strip at the screenshot's real size. (A shape drawn after
+    // setTextureByHandle came out as white wedges on the Vita.)
+    local hw = p.parent.screenshotWidth / 2.0;
+    local hh = p.parent.screenshotHeight / 2.0;
+    if (p.type == "album") {
+        // as the album panel draws its icon: a square of albumSize around 0, 0
+        hw = p.albumSize / 2.0;
+        hh = hw;
+    }
+    local shape = Video.beginShape(SHAPETYPE_TRIANGLESTRIP, 4);
+    shape.plotVertex(hw, -hh, 0, u1, vBottom);
+    shape.plotVertex(-hw, -hh, 0, u0, vBottom);
+    shape.plotVertex(hw, hh, 0, u1, vTop);
+    shape.plotVertex(-hw, hh, 0, u0, vTop);
+    shape.endShape();
+    p.fcAtlasShape = shape;
+    p.fcAtlasShapeWidth = hw * 2.0; // what it was made for, for drawing it at another size (the level info popup)
+    p.fcAtlasShapeHeight = hh * 2.0;
+    h.shapes += 1;
+};
+
+// a panel's unloadScreenshot, for one in an atlas: the atlas is unloaded with the last of its panels
+global FASTERCOMMUNITY_AtlasPanelUnloadScreenshot = function() {
+    local own = this.fcOwnUnloadScreenshot;
+    this:own();
+    local h = this.fcAtlas;
+    if (?this.fcAtlasShape) {
+        this.fcAtlasShape = null;
+        this.screenshotStatus = this.parent.parent.NO_REQUEST;
+        h.shapes -= 1;
+        if (h.shapes <= 0 && ?h.texture && !FASTERCOMMUNITY_AtlasAwaited(h)) {
+            print("faster-community: an atlas is unloaded with the last of its panels");
+            Video.unloadTextureByHandle(h.texture, FILEHELPER_AREA_SAVEDATA);
+            h.texture = null;
+            h.status = FASTERCOMMUNITY_ATLAS_NOT_ASKED;
+            if (FASTERCOMMUNITY_AtlasHolders[h.id] == h) {
+                FASTERCOMMUNITY_AtlasHolders[h.id] = null;
+            }
+        }
+    }
+};
+// true when a panel of atlas h still waits for it (one made again from the same page, the Online Albums list's, say)
+global FASTERCOMMUNITY_AtlasAwaited = function(h) {
+    local n = tableCount(h.panels);
+    for (j = 0; j < n; j += 1) {
+        local p = h.panels[j];
+        if (?p && ?p.parent && p.screenshotStatus == p.parent.parent.WAITING_FOR_RESPONSE) {
+            return true;
+        }
+    }
+    return false;
+};
+global FASTERCOMMUNITY_PageSent = function(w, ok) {
+    if (!ok) {
+        FASTERCOMMUNITY_PagesOnTheirWay[w.id] = null;
+    }
+    return ok;
+};
+global FASTERCOMMUNITY_Index_Page = function(cb, data, bucket, q) {
+    if (FASTERCOMMUNITY_StartTake({ kind = "index", q = q, cb = cb, data = data, bucket = bucket })) {
+        return true; // faster-community: captured, or answered by fcStart
+    }
+    local w = FASTERCOMMUNITY_PageStart(cb, data, "index " + bucket + " " + FASTERCOMMUNITY_Str(q));
+    if (!?w) {
+        return true;
+    }
+    return FASTERCOMMUNITY_PageSent(w, FASTERCOMMUNITY_Engine.Index(FASTERCOMMUNITY_PageBack, w, bucket, q));
+};
+global FASTERCOMMUNITY_ActivityStream_Page = function(cb, data, bucket, user, stream, q) {
+    if (FASTERCOMMUNITY_StartTake({ kind = "activity", user = user, stream = stream, q = q, cb = cb, data = data, bucket = bucket })) {
+        return true; // faster-community: captured, or answered by fcStart
+    }
+    local w = FASTERCOMMUNITY_PageStart(cb, data, "activity " + bucket + " " + FASTERCOMMUNITY_Str(user) + " " + FASTERCOMMUNITY_Str(stream) + " " + FASTERCOMMUNITY_Str(q));
+    if (!?w) {
+        return true;
+    }
+    return FASTERCOMMUNITY_PageSent(w, FASTERCOMMUNITY_Engine.ActivityStream(FASTERCOMMUNITY_PageBack, w, bucket, user, stream, q));
+};
+// faster-community: the album list asked for again within FASTERCOMMUNITY_RECENT_ALBUMS_MS of an answer to the same
+// request is answered (once) from that answer, a frame later. Entering the Online Albums side panel marks the tab as not
+// asked yet, so the game asked for the list again as soon as it came: ~0.7 s on the Vita that the next things waited behind.
+global FASTERCOMMUNITY_RECENT_ALBUMS_MS = 10000;
+global FASTERCOMMUNITY_RecentAlbums = null;
+global FASTERCOMMUNITY_AlbumsAgain = function(cb, data, q) {
+    local recent = FASTERCOMMUNITY_RecentAlbums;
+    if (!?recent || recent.q != FASTERCOMMUNITY_Str(q) || GameSystem.getMSAlive() - recent.atMs > FASTERCOMMUNITY_RECENT_ALBUMS_MS) {
+        return false;
+    }
+    global FASTERCOMMUNITY_RecentAlbums = null;
+    GAMEUPDATEDATA.registerAction({
+        w = { cb = cb, data = data, id = -1 },
+        page = recent.page,
+        update = function(msElapsed) {
+            FASTERCOMMUNITY_PageBack(this.w, this.page, 0, null);
+            return true; // done
+        }
+    });
+    return true;
+};
+
+global FASTERCOMMUNITY_Albums_Page = function(cb, data, bucket, q) {
+    if (FASTERCOMMUNITY_AlbumsAgain(cb, data, q)) {
+        return true;
+    }
+    if (FASTERCOMMUNITY_StartTake({ kind = "albums", q = q, cb = cb, data = data, bucket = bucket })) {
+        return true; // faster-community: captured, or answered by fcStart
+    }
+    local w = FASTERCOMMUNITY_PageStart(cb, data, "albums " + bucket + " " + FASTERCOMMUNITY_Str(q));
+    if (!?w) {
+        return true;
+    }
+    w.albumsQ = FASTERCOMMUNITY_Str(q);
+    return FASTERCOMMUNITY_PageSent(w, FASTERCOMMUNITY_Engine.Albums(FASTERCOMMUNITY_PageBack, w, bucket, q));
+};
+global FASTERCOMMUNITY_Album_Page = function(cb, data, bucket, album, q) {
+    if (FASTERCOMMUNITY_StartTake({ kind = "album", album = album, q = q, cb = cb, data = data, bucket = bucket })) {
+        return true; // faster-community: captured, or answered by fcStart
+    }
+    local w = FASTERCOMMUNITY_PageStart(cb, data, "album " + bucket + " " + FASTERCOMMUNITY_Str(album) + " " + FASTERCOMMUNITY_Str(q));
+    if (!?w) {
+        return true;
+    }
+    return FASTERCOMMUNITY_PageSent(w, FASTERCOMMUNITY_Engine.Album(FASTERCOMMUNITY_PageBack, w, bucket, album, q));
+};
+// faster-community: every community tab's first page in one request, fcStart (soundshapesserver:
+// SoundShaperFasterCommunityController), once a sign-in's handshake is done: the game sends one request at a time, ~0.7 s each
+// on the Vita, and each tab's first visit cost one (or more). The page requests the tabs would send are found by calling
+// each tab's own request function while FASTERCOMMUNITY_Capture is set: the Watermelon_*_Page wrappers above then note
+// them instead of sending them. The answers are kept (for FASTERCOMMUNITY_START_KEEP_MS, each for one use) and a page
+// request the same as one of them is answered from it, a frame later, as if the server had answered it. One that comes
+// while fcStart is on its way waits for it. One fcStart didn't answer goes to the server as before.
+global FASTERCOMMUNITY_START_NONE = 0;
+global FASTERCOMMUNITY_START_ON_ITS_WAY = 1;
+global FASTERCOMMUNITY_START_HERE = 2;
+global FASTERCOMMUNITY_START_FAILED = 3;
+global FASTERCOMMUNITY_START_KEEP_MS = 300000;
+global FASTERCOMMUNITY_Capture = null;
+// a batch of page requests sent as one fcStart: the sign-in's (every tab's first page) and a profile's (each of its sections)
+global FASTERCOMMUNITY_NewBatch = function(name) {
+    return { name = name, state = FASTERCOMMUNITY_START_NONE, keys = {}, asked = {}, pages = {}, waiting = {}, sentMs = 0, hereMs = 0 };
+};
+global FASTERCOMMUNITY_StartReset = function() {
+    // what an earlier sign-in's batches answer doesn't count any more
+    if (?FASTERCOMMUNITY_Start) {
+        FASTERCOMMUNITY_Start.dead = true;
+        FASTERCOMMUNITY_Profile.dead = true;
+    }
+    global FASTERCOMMUNITY_Start = FASTERCOMMUNITY_NewBatch("fcStart");
+    global FASTERCOMMUNITY_Profile = FASTERCOMMUNITY_NewBatch("profile");
+};
+FASTERCOMMUNITY_StartReset();
+
+// a page request, as fcStart is told it and as its answers are found again (the tab, its bucket, doesn't matter)
+global FASTERCOMMUNITY_StartKey = function(t) {
+    return t.kind + " " + FASTERCOMMUNITY_Str(t.user) + " " + FASTERCOMMUNITY_Str(t.stream) + " " + FASTERCOMMUNITY_Str(t.album) + " "
+        + FASTERCOMMUNITY_SortedQuery(t.q);
+};
+
+// a query string with its parts in order ("b=1&a=2" gives "a=2&b=1"): Watermelon_GameMonkey2QueryString writes a table's
+// keys in no set order, so the same request (the Online Albums list, made again from another table) came with its parts
+// in another order, and wasn't found among fcStart's answers
+global FASTERCOMMUNITY_SortedQuery = function(q) {
+    if (!?q) {
+        return "";
+    }
+    q = "" + q;
+    local parts = {};
+    local start = 0;
+    local length = q.Length();
+    while (start <= length) {
+        local amp = q.Find("&", start);
+        if (amp < 0) {
+            amp = length;
+        }
+        if (amp > start) {
+            // insert it in order
+            local part = q.Mid(start, amp - start);
+            local n = tableCount(parts);
+            local at = n;
+            for (j = 0; j < n; j += 1) {
+                if (part.Compare(parts[j]) < 0) {
+                    at = j;
+                    break;
+                }
+            }
+            for (j = n; j > at; j -= 1) {
+                parts[j] = parts[j - 1];
+            }
+            parts[at] = part;
+        }
+        start = amp + 1;
+    }
+    local sorted = "";
+    local np = tableCount(parts);
+    for (j = 0; j < np; j += 1) {
+        if (j > 0) {
+            sorted = sorted + "&";
+        }
+        sorted = sorted + parts[j];
+    }
+    return sorted;
+};
+
+// true when page request t (kind, user, stream, album, q, cb, data, bucket) is taken care of: noted, while capturing;
+// answered from fcStart's answers; or waiting for fcStart. False: send it.
+global FASTERCOMMUNITY_StartTake = function(t) {
+    if (?FASTERCOMMUNITY_Capture) {
+        FASTERCOMMUNITY_Capture[tableCount(FASTERCOMMUNITY_Capture)] = t;
+        return true;
+    }
+    local key = FASTERCOMMUNITY_StartKey(t);
+    if (FASTERCOMMUNITY_BatchTake(FASTERCOMMUNITY_Start, key, t)) {
+        return true;
+    }
+    return FASTERCOMMUNITY_BatchTake(FASTERCOMMUNITY_Profile, key, t);
+};
+
+// true when batch st takes care of page request t (whose key is key): it waits for st, or is answered from it
+global FASTERCOMMUNITY_BatchTake = function(st, key, t) {
+    if (st.state == FASTERCOMMUNITY_START_ON_ITS_WAY && ?st.asked[key]) {
+        st.waiting[tableCount(st.waiting)] = t;
+        return true;
+    }
+    if (st.state == FASTERCOMMUNITY_START_HERE && ?st.pages[key]) {
+        local page = st.pages[key];
+        st.pages[key] = null; // one use: after that it comes from the server, as fresh as it is
+        if (GameSystem.getMSAlive() - st.hereMs > FASTERCOMMUNITY_START_KEEP_MS) {
+            return false;
+        }
+        GAMEUPDATEDATA.registerAction({
+            t = t,
+            page = page,
+            update = function(msElapsed) {
+                FASTERCOMMUNITY_StartAnswer(this.t, this.page);
+                return true; // done
+            }
+        });
+        return true;
+    }
+    return false;
+};
+
+// hands page request t its answer, as the server's answer to it would have been handed to it
+global FASTERCOMMUNITY_StartAnswer = function(t, page) {
+    local w = { cb = t.cb, data = t.data, id = -1 };
+    if (t.kind == "albums") {
+        w.albumsQ = FASTERCOMMUNITY_Str(t.q);
+    }
+    FASTERCOMMUNITY_PageBack(w, page, 0, null);
+};
+
+// sends page request t to the server after all
+global FASTERCOMMUNITY_StartSend = function(t) {
+    local ok = false;
+    if (t.kind == "index") {
+        ok = FASTERCOMMUNITY_Index_Page(t.cb, t.data, t.bucket, t.q);
+    } else if (t.kind == "activity") {
+        ok = FASTERCOMMUNITY_ActivityStream_Page(t.cb, t.data, t.bucket, t.user, t.stream, t.q);
+    } else if (t.kind == "albums") {
+        ok = FASTERCOMMUNITY_Albums_Page(t.cb, t.data, t.bucket, t.q);
+    } else if (t.kind == "album") {
+        ok = FASTERCOMMUNITY_Album_Page(t.cb, t.data, t.bucket, t.album, t.q);
+    } else if (t.kind == "queued") {
+        ok = FASTERCOMMUNITY_Queued_Page(t.cb, t.data, t.bucket, t.q);
+    } else if (t.kind == "likes") {
+        ok = FASTERCOMMUNITY_LevelHearts_Page(t.cb, t.data, t.bucket, t.user, t.q);
+    } else if (t.kind == "followers") {
+        ok = FASTERCOMMUNITY_Followers_Page(t.cb, t.data, t.bucket, t.user, t.q);
+    } else if (t.kind == "following") {
+        ok = FASTERCOMMUNITY_Following_Page(t.cb, t.data, t.bucket, t.user, t.q);
+    }
+    if (!ok) {
+        local f = t.cb;
+        if (?f) {
+            f(t.data, null, -1, null); // as a request that failed
+        }
+    }
+};
+
+// the tabs whose first page fcStart brings: as community-timing's benchmark goes through them (Daily, Online Albums,
+// Greatest Hits and the More menu's), those that haven't asked for it yet, not search (it needs typing) or Downloads
+global FASTERCOMMUNITY_StartTabs = function(proc) {
+    local tabs = {};
+    local idx = { proc.DAILY_BUTTON_INDEX, proc.ONLINEALBUMS_BUTTON_INDEX, proc.HITS_BUTTON_INDEX };
+    for (i = proc.MORE_ONE_INDEX; i <= proc.LAST_BUTTON_INDEX; i += 1) {
+        idx[tableCount(idx)] = i;
+    }
+    local n = tableCount(idx);
+    for (i = 0; i < n; i += 1) {
+        local t = proc.tabs[idx[i]];
+        if (!?t || !?t.request || t.status != proc.NO_REQUEST || idx[i] == proc.DOWNLOADS_BUTTON_INDEX) {
+            continue;
+        }
+        if (?t.indexToMimic && t.indexToMimic == proc.SEARCH_BUTTON_INDEX) {
+            continue;
+        }
+        tabs[tableCount(tabs)] = t;
+    }
+    return tabs;
+};
+
+// true when the community screen proc is what the player is on: set up, not paused, and the menu showing it (not, say,
+// a level being played, which a sign-in can happen in)
+global FASTERCOMMUNITY_CommunityShowing = function(proc) {
+    if (!?proc || !?proc.isInited || !proc.isInited() || proc.isPaused) {
+        return false;
+    }
+    if (?proc.isCurrentRegion && !proc.isCurrentRegion()) {
+        return false;
+    }
+    return true;
+};
+
+// sends fcStart, once a sign-in (server-api-client's SERVERAPI_OnLogin starts it over), to a server with the API, and
+// only while the community screen is what the player is on: signed in elsewhere (in a level, say), it waits until then
+global FASTERCOMMUNITY_StartAll = function(proc) {
+    local st = FASTERCOMMUNITY_Start;
+    if (st.state != FASTERCOMMUNITY_START_NONE || !FASTERCOMMUNITY_CommunityShowing(proc) || !?proc.tabs
+        || !?SERVERAPI_IsAvailable || !SERVERAPI_IsAvailable()) {
+        return;
+    }
+    // the More menu's tabs are set up when it is first opened (or signed in to): the PS Vita's, or the PS3's
+    if ((!?proc.tabs[proc.MORE_ONE_INDEX] || !?proc.tabs[proc.MORE_ONE_INDEX].request) && ?proc.moreButton && ?proc.moreButton.moreWidget) {
+        if (?GameSystem.getProcess("Platformer_MainMenu5PS3_CommunityScreen") && ?MainMenu5_CommunityScreenMore_method_helper_populateOptionsFunction_PS3) {
+            MainMenu5_CommunityScreenMore_method_helper_populateOptionsFunction_PS3(proc.moreButton.moreWidget);
+        } else if (?MainMenu5_CommunityScreenMore_method_helper_populateOptionsFunction) {
+            MainMenu5_CommunityScreenMore_method_helper_populateOptionsFunction(proc.moreButton.moreWidget);
+        }
+    }
+    local tabs = FASTERCOMMUNITY_StartTabs(proc);
+    local captured = {};
+    global FASTERCOMMUNITY_Capture = captured;
+    local n = tableCount(tabs);
+    for (i = 0; i < n; i += 1) {
+        local t = tabs[i];
+        local status = t.status;
+        t.request(null, null, t.results, null);
+        t.status = status;
+    }
+    global FASTERCOMMUNITY_Capture = null;
+    FASTERCOMMUNITY_BatchPost(st, captured);
+    FASTERCOMMUNITY_ImagesStart(); // and the side panel's images, as one
+};
+
+// sends batch st's page requests (a list of { kind, user, stream, album, q }) as one fcStart
+global FASTERCOMMUNITY_BatchPost = function(st, captured) {
+    local requests = {};
+    local nc = tableCount(captured);
+    for (i = 0; i < nc; i += 1) {
+        local c = captured[i];
+        local key = FASTERCOMMUNITY_StartKey(c);
+        if (?st.asked[key]) {
+            continue;
+        }
+        st.asked[key] = true;
+        st.keys[tableCount(st.keys)] = key;
+        // what the server reads (SoundShaperFasterCommunityController)
+        requests[tableCount(requests)] = { kind = c.kind, q = c.q, user = c.user };
+    }
+    if (tableCount(requests) == 0) {
+        return;
+    }
+    st.state = FASTERCOMMUNITY_START_ON_ITS_WAY;
+    st.sentMs = GameSystem.getMSAlive();
+    if (!SERVERAPI_Post("fcStart", { requests = requests }, FASTERCOMMUNITY_StartBack, st)) {
+        FASTERCOMMUNITY_StartBack(st, null, -1);
+        return;
+    }
+    print("faster-community: " + st.name + " sent for " + tableCount(requests) + " pages");
+};
+
+// faster-community: when a profile is opened, the first page of each of its sections (its levels, favourites, fans and
+// following) in one fcStart, so picking a section needs no request of its own. The requests are those the sections'
+// buttons make (CommonCommunityStuff.gm, COMMONCOMMUNITYSTUFF_ProfileSidePanelConstructor), from the same tables.
+// (Called from the profile's opening, CommonCommunityStuff.gm.edit.) Not while one is on its way.
+global FASTERCOMMUNITY_ProfileStart = function(userID, perPage) {
+    if (!?userID || FASTERCOMMUNITY_Profile.state == FASTERCOMMUNITY_START_ON_ITS_WAY || !?SERVERAPI_IsAvailable || !SERVERAPI_IsAvailable()) {
+        return;
+    }
+    local me = Watermelon_GetUserIdentityId();
+    local songs = {
+        query = "author.id:%2F~identity%3A" + userID,
+        order = "metadata.timestamp:desc",
+        count = perPage
+    };
+    if (userID != me) {
+        songs.decorate = "completed";
+    }
+    local requests = { { kind = "index", q = Watermelon_GameMonkey2QueryString(songs) } };
+    if (userID == me) {
+        requests[1] = { kind = "queued", q = Watermelon_GameMonkey2QueryString({ count = perPage, decorate = "metadata,level,liked,completed" }) };
+    } else {
+        requests[1] = { kind = "likes", user = userID, q = Watermelon_GameMonkey2QueryString({ count = perPage, decorate = "metadata,level,completed" }) };
+    }
+    requests[2] = { kind = "followers", user = userID, q = Watermelon_GameMonkey2QueryString({ count = perPage }) };
+    requests[3] = { kind = "following", user = userID, q = Watermelon_GameMonkey2QueryString({ count = perPage }) };
+    global FASTERCOMMUNITY_Profile = FASTERCOMMUNITY_NewBatch("profile");
+    FASTERCOMMUNITY_Profile.user = userID;
+    FASTERCOMMUNITY_BatchPost(FASTERCOMMUNITY_Profile, requests);
+};
+
+// faster-community: each frame of the community screen: a profile shown (yours, the More menu's Profile tab, or someone's,
+// from their name) has its sections' batch (FASTERCOMMUNITY_ProfileStart) sent once its page is here, once for each user
+global FASTERCOMMUNITY_ProfileTick = function(proc) {
+    local tab = proc.getCurrentTab();
+    if (!?tab || tab.status != proc.RESPONSE_RECEIVED || FASTERCOMMUNITY_Profile.state == FASTERCOMMUNITY_START_ON_ITS_WAY) {
+        return;
+    }
+    local isProfile = (?tab.indexToMimic && tab.indexToMimic == proc.FRIENDS_BUTTON_INDEX)
+        || (?proc.FRIENDS_BUTTON_INDEX_FOR_REAL && proc.currentTab == proc.FRIENDS_BUTTON_INDEX_FOR_REAL);
+    if (!isProfile) {
+        return;
+    }
+    local user = tab.userID;
+    if (!?user) {
+        user = Watermelon_GetUserIdentityId();
+    }
+    if (?FASTERCOMMUNITY_Profile.user && FASTERCOMMUNITY_Profile.user == user) {
+        return;
+    }
+    FASTERCOMMUNITY_ProfileStart(user, proc.LEVELS_PER_PAGE);
+};
+
+global FASTERCOMMUNITY_StartBack = function(st, response, errCode) {
+    if (?st.dead) {
+        return; // from an earlier sign-in
+    }
+    local got = 0;
+    if (errCode == 0 && ?response && ?response.responses) {
+        local n = tableCount(st.keys);
+        for (i = 0; i < n; i += 1) {
+            // each { ok = 1, page } or { ok = 0 } (the server doesn't send null: JSON2GameMonkey leaves nulls out)
+            local r = response.responses[i];
+            if (?r && typeName(r) == "table" && r.ok == 1 && ?r.page && typeName(r.page) == "table") {
+                st.pages[st.keys[i]] = r.page;
+                got += 1;
+            }
+        }
+        st.state = FASTERCOMMUNITY_START_HERE;
+    } else {
+        st.state = FASTERCOMMUNITY_START_FAILED;
+    }
+    st.hereMs = GameSystem.getMSAlive();
+    print("faster-community: " + st.name + " answered " + got + " of " + tableCount(st.keys) + " pages in " + (st.hereMs - st.sentMs)
+        + " ms (err " + errCode + ")");
+    // the page requests that waited for it: answered from it, or sent after all
+    // (the same page for each that asked for it: the Online Albums list is asked for twice as the tab opens)
+    local waiting = st.waiting;
+    st.waiting = {};
+    local used = {};
+    local nw = tableCount(waiting);
+    for (i = 0; i < nw; i += 1) {
+        local t = waiting[i];
+        local key = FASTERCOMMUNITY_StartKey(t);
+        local page = st.pages[key];
+        if (?page) {
+            used[key] = true;
+            FASTERCOMMUNITY_StartAnswer(t, page);
+        } else {
+            FASTERCOMMUNITY_StartSend(t);
+        }
+    }
+    foreach (key and v in used) {
+        st.pages[key] = null; // used: after this, from the server
+    }
+};
+
+// (each sign-in starts it over: FASTERCOMMUNITY_Setup)
+
+// faster-community: what the level info popup asks for when a level is picked (like and queued status, whether its author
+// is followed, the first page of its leaderboard and your own entry on it: five requests, ~0.7 s each on the Vita, one
+// at a time), for every level of the page being looked at, in one request, fcLevelInfo (soundshapesserver:
+// SoundShaperFasterCommunityController). It is sent once a page's levels and thumbnails are in (FASTERCOMMUNITY_InfoTick,
+// each frame of the community screen), and the popup's requests are answered from it, a frame later, as the server's
+// answers to them would have been. Each answer is used once and kept for at most FASTERCOMMUNITY_INFO_KEEP_MS; liking,
+// queueing or following drops what was kept for that level or author. A request that comes while fcLevelInfo is on its
+// way waits for it; one it has no answer for goes to the server as before.
+global FASTERCOMMUNITY_INFO_KEEP_MS = 120000;
+global FASTERCOMMUNITY_INFO_COUNT = 10; // the leaderboard entries the popup asks for (CommunityLevelInfoPopupTableBase NUM_NAMES)
+global FASTERCOMMUNITY_InfoReset = function() {
+    global FASTERCOMMUNITY_Info = { levels = {}, authors = {}, onTheirWay = {}, authorsOnTheirWay = {}, waiting = {}, later = {}, sending = 0 };
+};
+FASTERCOMMUNITY_InfoReset();
+
+// a level's or user's id, whether given as an id or as a path ("/~level:abc" gives "abc")
+global FASTERCOMMUNITY_Id = function(id) {
+    if (!?id) {
+        return "";
+    }
+    local kv = Watermelon_BaseKeyValue("" + id, {});
+    if (?kv.value && kv.value != "") {
+        return kv.value;
+    }
+    return "" + id;
+};
+
+// the level of the page's level panel p, or null when it isn't one
+global FASTERCOMMUNITY_PanelLevel = function(p) {
+    // the kinds of panel that are a level (as requestScreenshot has them)
+    if (!?p || !?p.levelVersionID || (p.type != "level" && p.type != "activityLevel" && p.type != "queuedLevel")) {
+        return null;
+    }
+    local r = {};
+    Watermelon_ParseLevelObjectString(p.levelVersionID, r);
+    if (!?r.levelId || r.levelId == "") {
+        return null;
+    }
+    return r.levelId;
+};
+
+// each frame of the community screen: sends fcLevelInfo for the levels of the page shown that it has nothing for, once
+// the page and its thumbnails are in, while nothing else of it is on its way
+global FASTERCOMMUNITY_InfoTick = function(proc) {
+    FASTERCOMMUNITY_Setup();
+    if (FASTERCOMMUNITY_CommunityShowing(proc) && ?SERVERAPI_IsAvailable && SERVERAPI_IsAvailable()) {
+        FASTERCOMMUNITY_ProfileTick(proc);
+    }
+    local info = FASTERCOMMUNITY_Info;
+    if (!FASTERCOMMUNITY_InfoCanAsk() || !FASTERCOMMUNITY_CommunityShowing(proc)) {
+        return;
+    }
+    local tab = proc.getCurrentTab();
+    if (!?tab || tab.status != proc.RESPONSE_RECEIVED || !?tab.results || !?tab.results.panels) {
+        return;
+    }
+    if (FASTERCOMMUNITY_NextAtlasPending(tab)) {
+        return; // the next page's thumbnails first (FASTERCOMMUNITY_NextAtlasTick)
+    }
+    local now = GameSystem.getMSAlive();
+    local levels = {};
+    local authors = {};
+    local n = tableCount(tab.results.panels);
+    for (i = 0; i < n; i += 1) {
+        local p = tab.results.panels[i];
+        local level = FASTERCOMMUNITY_PanelLevel(p);
+        if (!?level) {
+            continue;
+        }
+        if (p.screenshotStatus == proc.NO_REQUEST || p.screenshotStatus == proc.WAITING_FOR_RESPONSE) {
+            return; // its thumbnails first
+        }
+        if (!FASTERCOMMUNITY_InfoWants(level)) {
+            continue;
+        }
+        if (?authors[level]) {
+            continue; // the activity feed has a level more than once
+        }
+        levels[tableCount(levels)] = level;
+        authors[level] = FASTERCOMMUNITY_Id(p.authorID);
+    }
+    FASTERCOMMUNITY_InfoAsk(levels, authors);
+};
+
+// true when fcLevelInfo may be sent now: signed in to a server with the API, none on its way, and not while fcStart is
+global FASTERCOMMUNITY_InfoCanAsk = function() {
+    return FASTERCOMMUNITY_Info.sending == 0 && ?SERVERAPI_IsAvailable && SERVERAPI_IsAvailable()
+        && FASTERCOMMUNITY_Start.state != FASTERCOMMUNITY_START_ON_ITS_WAY;
+};
+
+// true when nothing is kept (or on its way) for level: fcLevelInfo should ask about it. What a popup has had (its
+// leaderboard) doesn't count: the next popup for that level would have to ask for it itself.
+global FASTERCOMMUNITY_InfoWants = function(level) {
+    local info = FASTERCOMMUNITY_Info;
+    local kept = info.levels[level];
+    if (?kept && kept.leaderboardLeft && GameSystem.getMSAlive() - kept.atMs < FASTERCOMMUNITY_INFO_KEEP_MS) {
+        return false;
+    }
+    return !?info.onTheirWay[level];
+};
+
+// sends fcLevelInfo for level (a popup asks about it, and nothing is kept for it), its author (from the popup open for it,
+// if there is one), and the levels of the community screen's page that FASTERCOMMUNITY_InfoWants, at most 24
+global FASTERCOMMUNITY_InfoAskWith = function(level) {
+    local levels = {};
+    local authors = {};
+    levels[0] = level;
+    local popup = GameSystem.getProcess("Platformer_CommunityLevelInfoPopup");
+    if (?popup && ?popup.levelVersionID && ?popup.authorID) {
+        local r = {};
+        Watermelon_ParseLevelObjectString(popup.levelVersionID, r);
+        if (r.levelId == level) {
+            authors[level] = FASTERCOMMUNITY_Id(popup.authorID);
+        }
+    }
+    local proc = FASTERCOMMUNITY_CommunityProcess();
+    local tab = null;
+    if (?proc && ?proc.getCurrentTab) {
+        tab = proc.getCurrentTab();
+    }
+    if (?tab && ?tab.results && ?tab.results.panels) {
+        local n = tableCount(tab.results.panels);
+        for (i = 0; i < n && tableCount(levels) < 24; i += 1) {
+            local p = tab.results.panels[i];
+            local other = FASTERCOMMUNITY_PanelLevel(p);
+            if (!?other || ?authors[other] || other == level || !FASTERCOMMUNITY_InfoWants(other)) {
+                continue;
+            }
+            levels[tableCount(levels)] = other;
+            authors[other] = FASTERCOMMUNITY_Id(p.authorID);
+        }
+    }
+    FASTERCOMMUNITY_InfoAsk(levels, authors);
+};
+
+// sends fcLevelInfo for levels (a list), whose authors are authors[level] (null when there's none to follow)
+global FASTERCOMMUNITY_InfoAsk = function(levels, authors) {
+    local info = FASTERCOMMUNITY_Info;
+    local now = GameSystem.getMSAlive();
+    if (tableCount(levels) == 0) {
+        return;
+    }
+    local nl = tableCount(levels);
+    for (i = 0; i < nl; i += 1) {
+        info.levels[levels[i]] = null; // what was kept for it is old: the popup has all of it from this answer, at once
+        info.onTheirWay[levels[i]] = true;
+        if (?authors[levels[i]]) {
+            info.authorsOnTheirWay[authors[levels[i]]] = true;
+        }
+    }
+    local sent = { info = info, levels = levels, authors = authors, sentMs = now };
+    info.sending += 1; // (InfoBack counts it back)
+    if (!SERVERAPI_Post("fcLevelInfo", { levels = levels, count = FASTERCOMMUNITY_INFO_COUNT }, FASTERCOMMUNITY_InfoBack, sent)) {
+        FASTERCOMMUNITY_InfoBack(sent, null, -1);
+        return;
+    }
+};
+
+global FASTERCOMMUNITY_InfoBack = function(sent, response, errCode) {
+    local info = sent.info;
+    if (info != FASTERCOMMUNITY_Info) {
+        return; // from an earlier sign-in
+    }
+    info.sending -= 1;
+    local now = GameSystem.getMSAlive();
+    local got = 0;
+    local n = tableCount(sent.levels);
+    for (i = 0; i < n; i += 1) {
+        local level = sent.levels[i];
+        info.onTheirWay[level] = null;
+        if (?sent.authors[level]) {
+            info.authorsOnTheirWay[sent.authors[level]] = null;
+        }
+        // each { ok = 0 } or { ok = 1, liked, queued, following, leaderboard, entry }
+        local r = null;
+        if (errCode == 0 && ?response && ?response.levels) {
+            r = response.levels[i];
+        }
+        if (?r && typeName(r) == "table" && r.ok == 1 && ?r.leaderboard) {
+            local entry = r.entry;
+            if (!?entry) {
+                entry = {};
+            }
+            // the page after the first, which the popup asks for as soon as it has the first: none when there's none
+            local next = r.leaderboardNext;
+            if (!?next) {
+                next = { items = {} };
+            }
+            info.levels[level] = {
+                atMs = now, liked = r.liked, queued = r.queued, leaderboard = r.leaderboard, next = next, entry = entry,
+                // what the popup hasn't had yet
+                likeLeft = true, queuedLeft = true, leaderboardLeft = true, nextLeft = true, entryLeft = true
+            };
+            if (?sent.authors[level]) {
+                info.authors[sent.authors[level]] = { atMs = now, following = r.following };
+            }
+            got += 1;
+        }
+    }
+    print("faster-community: fcLevelInfo answered " + got + " of " + n + " levels in " + (now - sent.sentMs) + " ms (err " + errCode + ")");
+    // the popup's requests that waited for it: answered from it, or sent after all
+    local waiting = info.waiting;
+    info.waiting = {};
+    local nw = tableCount(waiting);
+    for (i = 0; i < nw; i += 1) {
+        local w = waiting[i];
+        if (!FASTERCOMMUNITY_InfoAnswer(w, false)) {
+            FASTERCOMMUNITY_InfoSend(w);
+        }
+    }
+};
+
+// what was kept for request w (kind: like, queued, follow, leaderboard or entry; key: its level, or for follow its
+// author), taken (each once), or null
+global FASTERCOMMUNITY_InfoTake = function(w) {
+    local info = FASTERCOMMUNITY_Info;
+    local now = GameSystem.getMSAlive();
+    if (w.kind == "follow") {
+        local a = info.authors[w.key];
+        if (!?a || now - a.atMs > FASTERCOMMUNITY_INFO_KEEP_MS) {
+            return null;
+        }
+        info.authors[w.key] = null;
+        if (a.following == 1) {
+            return { result = { id = w.key }, errCode = 0 };
+        }
+        return { result = null, errCode = 404 };
+    }
+    local l = info.levels[w.key];
+    if (!?l || now - l.atMs > FASTERCOMMUNITY_INFO_KEEP_MS) {
+        return null;
+    }
+    if (w.kind == "like" && l.likeLeft) {
+        l.likeLeft = false;
+        if (l.liked == 1) {
+            return { result = {}, errCode = 0 };
+        }
+        return { result = null, errCode = 404 };
+    }
+    if (w.kind == "queued" && l.queuedLeft) {
+        l.queuedLeft = false;
+        if (l.queued == 1) {
+            return { result = {}, errCode = 0 };
+        }
+        return { result = null, errCode = 404 };
+    }
+    local popup = GameSystem.getProcess("Platformer_CommunityLevelInfoPopup");
+    local popupId = null;
+    if (?popup && ?popup.Process) {
+        popupId = popup.Process.getObjectID();
+    }
+    if (w.kind == "leaderboard" && l.leaderboardLeft) {
+        l.leaderboardLeft = false;
+        l.leaderboardPopup = popupId; // the popup that had it
+        return { result = l.leaderboard, errCode = 0 };
+    }
+    // the page after the first: asked for from its nextToken, or, when the first has none, as the first again (the game
+    // asks so), which is answered as no more entries; only for the popup that had the first (another popup's first
+    // request would be answered as empty: "Nobody has beaten this level yet")
+    if ((w.kind == "leaderboardNext" || (w.kind == "leaderboard" && !?l.leaderboard.nextToken)) && l.nextLeft && !l.leaderboardLeft
+            && l.leaderboardPopup == popupId) {
+        l.nextLeft = false;
+        return { result = l.next, errCode = 0 };
+    }
+    if (w.kind == "entry" && l.entryLeft) {
+        l.entryLeft = false;
+        return { result = l.entry, errCode = 0 };
+    }
+    return null;
+};
+
+// answers request w from what was kept, a frame later when later is true; false when nothing was kept for it
+global FASTERCOMMUNITY_InfoAnswer = function(w, later) {
+    local a = FASTERCOMMUNITY_InfoTake(w);
+    if (!?a) {
+        return false;
+    }
+    if (!later) {
+        FASTERCOMMUNITY_InfoCall(w, a);
+        return true;
+    }
+    w.answer = a;
+    local later = FASTERCOMMUNITY_Info.later;
+    later[tableCount(later)] = w; // so a purge reaches it
+    GAMEUPDATEDATA.registerAction({
+        w = w,
+        update = function(msElapsed) {
+            if (!?this.w.purged) {
+                FASTERCOMMUNITY_InfoCall(this.w, this.w.answer);
+            }
+            return true; // done
+        }
+    });
+    return true;
+};
+
+global FASTERCOMMUNITY_InfoCall = function(w, a) {
+    w.done = true;
+    local f = w.cb;
+    if (?f) {
+        f(w.data, a.result, a.errCode);
+    }
+};
+
+// sends request w to the server after all
+global FASTERCOMMUNITY_InfoSend = function(w) {
+    local e = FASTERCOMMUNITY_InfoEngine;
+    if (w.kind == "like") {
+        return e.LikeGet(w.cb, w.data, w.bucket, w.arg);
+    } else if (w.kind == "queued") {
+        return e.QueuedGet(w.cb, w.data, w.bucket, w.arg);
+    } else if (w.kind == "follow") {
+        return e.FollowingGet(w.cb, w.data, w.bucket, w.arg);
+    } else if (w.kind == "leaderboard" || w.kind == "leaderboardNext") {
+        return e.LeaderboardPage(w.cb, w.data, w.bucket, w.arg, w.q);
+    } else if (w.kind == "entry") {
+        return e.LeaderboardNear(w.cb, w.data, w.bucket, w.arg, w.user, w.q);
+    }
+    return false;
+};
+
+// request w: answered from what was kept (true), waiting for fcLevelInfo (true), or sent to the server
+global FASTERCOMMUNITY_InfoRequest = function(w) {
+    local info = FASTERCOMMUNITY_Info;
+    // asked for again and on its way: that answer, for all of the popup's requests at once
+    if ((w.kind == "follow" && ?info.authorsOnTheirWay[w.key]) || (w.kind != "follow" && ?info.onTheirWay[w.key])) {
+        info.waiting[tableCount(info.waiting)] = w;
+        return true;
+    }
+    if (FASTERCOMMUNITY_InfoAnswer(w, true)) {
+        return true;
+    }
+    // nothing kept for the level: ask for it now (the requests after this one for it wait for that), with its author
+    // (the popup's follow status), and with the levels of the page shown that have nothing kept either, so opening those
+    // needs nothing more
+    if (w.kind != "follow" && w.key != "" && !?info.onTheirWay[w.key] && ?SERVERAPI_IsAvailable && SERVERAPI_IsAvailable()) {
+        FASTERCOMMUNITY_InfoAskWith(w.key);
+    }
+    if ((w.kind == "follow" && ?info.authorsOnTheirWay[w.key]) || (w.kind != "follow" && ?info.onTheirWay[w.key])) {
+        info.waiting[tableCount(info.waiting)] = w;
+        return true;
+    }
+    return FASTERCOMMUNITY_InfoSend(w);
+};
+
+global FASTERCOMMUNITY_LevelHearts_Get = function(cb, data, bucket, levelId) {
+    if (FASTERCOMMUNITY_PlayLikeAnswer(cb, data, levelId)) {
+        return true;
+    }
+    return FASTERCOMMUNITY_InfoRequest({ kind = "like", key = FASTERCOMMUNITY_Id(levelId), cb = cb, data = data, bucket = bucket, arg = levelId });
+};
+global FASTERCOMMUNITY_Queued_Get = function(cb, data, bucket, levelId) {
+    return FASTERCOMMUNITY_InfoRequest({ kind = "queued", key = FASTERCOMMUNITY_Id(levelId), cb = cb, data = data, bucket = bucket, arg = levelId });
+};
+global FASTERCOMMUNITY_Following_Get = function(cb, data, bucket, userId) {
+    return FASTERCOMMUNITY_InfoRequest({ kind = "follow", key = FASTERCOMMUNITY_Id(userId), cb = cb, data = data, bucket = bucket, arg = userId });
+};
+global FASTERCOMMUNITY_Leaderboard_Page = function(cb, data, bucket, url, q) {
+    // the popup's first page, and the page after it (from the first's nextToken, the query in either order)
+    local key = FASTERCOMMUNITY_Id(url);
+    local kind = null;
+    if (q == "count=" + FASTERCOMMUNITY_INFO_COUNT) {
+        kind = "leaderboard";
+    } else {
+        local l = FASTERCOMMUNITY_Info.levels[key];
+        if (?l && ?l.leaderboard.nextToken) {
+            local from = "from=" + l.leaderboard.nextToken;
+            local count = "count=" + FASTERCOMMUNITY_INFO_COUNT;
+            if (q == count + "&" + from || q == from + "&" + count) {
+                kind = "leaderboardNext";
+            }
+        }
+    }
+    if (!?kind) {
+        return FASTERCOMMUNITY_InfoEngine.LeaderboardPage(cb, data, bucket, url, q);
+    }
+    return FASTERCOMMUNITY_InfoRequest({ kind = kind, key = key, cb = cb, data = data, bucket = bucket, arg = url, q = q });
+};
+global FASTERCOMMUNITY_Leaderboard_Near = function(cb, data, bucket, url, user, q) {
+    // only your own entry, as the popup asks for it
+    if (q != "count=0" || FASTERCOMMUNITY_Id(user) != FASTERCOMMUNITY_Id(Watermelon_GetUserIdentityId())) {
+        return FASTERCOMMUNITY_InfoEngine.LeaderboardNear(cb, data, bucket, url, user, q);
+    }
+    return FASTERCOMMUNITY_InfoRequest({ kind = "entry", key = FASTERCOMMUNITY_Id(url), cb = cb, data = data, bucket = bucket, arg = url, user = user, q = q });
+};
+
+// faster-community: the same for the campaign screen, whose level info popup (its leaderboard button, and the pause and
+// win screens) asks for a campaign level's leaderboard and your entry on it, as "/global/~campaign:<track>": each frame
+// of the campaign screen (CampaignScreenBase.gm.edit), fcLevelInfo for the tracks of the record shown that have a
+// leaderboard, as the server finds a campaign level by the same id
+global FASTERCOMMUNITY_CampaignInfoTick = function(proc) {
+    if (!FASTERCOMMUNITY_InfoCanAsk() || !FASTERCOMMUNITY_CommunityShowing(proc) || !?proc.recordPlayer || !?proc.recordPlayer.grooves) {
+        return;
+    }
+    local grooves = proc.recordPlayer.grooves;
+    local levels = {};
+    local seen = {};
+    for (i = 0; i < grooves.size; i += 1) {
+        local g = grooves[i];
+        if (!?g || !?g.leaderboardURL) {
+            continue;
+        }
+        local level = FASTERCOMMUNITY_Id(g.leaderboardURL);
+        if (level == "" || ?seen[level] || !FASTERCOMMUNITY_InfoWants(level)) {
+            continue;
+        }
+        seen[level] = true;
+        levels[tableCount(levels)] = level;
+    }
+    FASTERCOMMUNITY_InfoAsk(levels, {});
+};
+
+// a score changes a level's leaderboard: drop what was kept for it (campaign levels post to their leaderboard, the
+// others with a record post)
+global FASTERCOMMUNITY_Leaderboard_Post = function(cb, data, bucket, url, score) {
+    FASTERCOMMUNITY_InfoForgetLevel(url);
+    return FASTERCOMMUNITY_InfoEngine.LeaderboardPost(cb, data, bucket, url, score);
+};
+global FASTERCOMMUNITY_Record_Post = function(cb, data, bucket, levelId, record) {
+    FASTERCOMMUNITY_InfoForgetLevel(levelId);
+    return FASTERCOMMUNITY_InfoEngine.RecordPost(cb, data, bucket, levelId, record);
+};
+
+// faster-community: Play, once the level is downloaded, asks whether you like it (for the level's own screens): answered
+// from its info popup's like state, which its like button shows and changes once a like (or unlike) has gone through.
+// Not while one is on its way (the button is disabled until its answer), nor when the popup doesn't know: then it's asked.
+global FASTERCOMMUNITY_PlayLikeAnswer = function(cb, data, levelId) {
+    if (cb != callback_likeGetRequest) {
+        return false;
+    }
+    local proc = GameSystem.getProcess("Platformer_CommunityLevelInfoPopup");
+    if (!?proc || !?proc.isLevelLikedTable || !?proc.isLevelLikedTable.isLevelLiked || !?proc.likeButton
+        || proc.likeButton.isDisabled() || !?proc.levelVersionID) {
+        return false;
+    }
+    local r = {};
+    Watermelon_ParseLevelObjectString(proc.levelVersionID, r);
+    if (r.levelId != FASTERCOMMUNITY_Id(levelId)) {
+        return false;
+    }
+    local liked = proc.isLevelLikedTable.isLevelLiked;
+    print("faster-community: Play's like status from the popup (" + liked + ")");
+    GAMEUPDATEDATA.registerAction({
+        cb = cb, data = data, liked = liked,
+        update = function(msElapsed) {
+            // as the server's answer: the like when there is one, nothing when there isn't
+            local f = this.cb;
+            if (this.liked) {
+                f(this.data, {}, 0);
+            } else {
+                f(this.data, null, 404);
+            }
+            return true; // done
+        }
+    });
+    return true;
+};
+
+// liking, queueing or following changes what was kept: drop it
+global FASTERCOMMUNITY_InfoForgetLevel = function(levelId) {
+    FASTERCOMMUNITY_Info.levels[FASTERCOMMUNITY_Id(levelId)] = null;
+};
+global FASTERCOMMUNITY_LevelHearts_Post = function(cb, data, bucket, levelId) {
+    FASTERCOMMUNITY_InfoForgetLevel(levelId);
+    return FASTERCOMMUNITY_LikeToggle(FASTERCOMMUNITY_InfoEngine.LikePost, cb, data, bucket, levelId);
+};
+global FASTERCOMMUNITY_LevelHearts_Delete = function(cb, data, bucket, levelId) {
+    FASTERCOMMUNITY_InfoForgetLevel(levelId);
+    return FASTERCOMMUNITY_LikeToggle(FASTERCOMMUNITY_InfoEngine.LikeDelete, cb, data, bucket, levelId);
+};
+
+// faster-community: the level info popup's like button answers at once. The game disabled it until the server had
+// answered the like (or unlike), ~0.7 s on the Vita, and only then showed the heart changed (and never, when it
+// failed). Now the heart changes as it is pressed, and the button is enabled again the frame after; the like goes to the
+// server as before, and when it fails, the heart changes back.
+global FASTERCOMMUNITY_LikeToggle = function(send, cb, data, bucket, levelId) {
+    local proc = GameSystem.getProcess("Platformer_CommunityLevelInfoPopup");
+    if (cb != infoPopupCallback_toggleLike || !?proc || !?proc.isLevelLikedTable || !?proc.isLevelLikedTable.isLevelLiked
+        || !?proc.likeButton) {
+        return send(cb, data, bucket, levelId);
+    }
+    // as infoPopupCallback_toggleLike does once the server has answered
+    local t = proc.isLevelLikedTable;
+    local after = !t.isLevelLiked;
+    t.isLevelLiked = after;
+    t.isLevelQueued = false;
+    local d = { proc = proc, after = after };
+    if (!send(FASTERCOMMUNITY_LikeToggleBack, d, bucket, levelId)) {
+        t.isLevelLiked = !after;
+        return false;
+    }
+    // the button disables itself after sending this: enabled again next frame, as its answer would have
+    GAMEUPDATEDATA.registerAction({
+        proc = proc,
+        update = function(msElapsed) {
+            if (GameSystem.getProcess("Platformer_CommunityLevelInfoPopup") == this.proc) {
+                FASTERCOMMUNITY_LikeButtonsEnabled(this.proc);
+            }
+            return true; // done
+        }
+    });
+    return true;
+};
+
+// the popup's like button, and its More menu's heart and queue buttons, usable again (as infoPopupCallback_toggleLike has them)
+global FASTERCOMMUNITY_LikeButtonsEnabled = function(proc) {
+    proc.likeButton.setIsDisabled(false);
+    local more = GameSystem.getProcess("Platformer_CommunityLevelInfoMore");
+    if (?more && more.isInited() && ?more.heartButton && ?more.queueButton) {
+        more.heartButton.setIsDisabled(false);
+        more.queueButton.setIsDisabled(proc.isLevelLikedTable.isLevelLiked);
+    }
+};
+
+global FASTERCOMMUNITY_LikeToggleBack = function(d, result, errCode) {
+    if (errCode == 0) {
+        return;
+    }
+    print("faster-community: the like didn't go through (" + errCode + "); the heart changes back");
+    if (GameSystem.getProcess("Platformer_CommunityLevelInfoPopup") == d.proc) {
+        d.proc.isLevelLikedTable.isLevelLiked = !d.after;
+        FASTERCOMMUNITY_LikeButtonsEnabled(d.proc);
+    }
+};
+global FASTERCOMMUNITY_Queued_Put = function(cb, data, bucket, levelId) {
+    FASTERCOMMUNITY_InfoForgetLevel(levelId);
+    return FASTERCOMMUNITY_InfoEngine.QueuedPut(cb, data, bucket, levelId);
+};
+global FASTERCOMMUNITY_Queued_Delete = function(cb, data, bucket, levelId) {
+    FASTERCOMMUNITY_InfoForgetLevel(levelId);
+    return FASTERCOMMUNITY_InfoEngine.QueuedDelete(cb, data, bucket, levelId);
+};
+global FASTERCOMMUNITY_Following_Put = function(cb, data, bucket, userId) {
+    FASTERCOMMUNITY_Info.authors[FASTERCOMMUNITY_Id(userId)] = null;
+    return FASTERCOMMUNITY_InfoEngine.FollowingPut(cb, data, bucket, userId);
+};
+global FASTERCOMMUNITY_Following_Delete = function(cb, data, bucket, userId) {
+    FASTERCOMMUNITY_Info.authors[FASTERCOMMUNITY_Id(userId)] = null;
+    return FASTERCOMMUNITY_InfoEngine.FollowingDelete(cb, data, bucket, userId);
+};
+
+// the requests of a list that aren't of bucket (marked purged) or done
+global FASTERCOMMUNITY_InfoKeep = function(list, bucket) {
+    local keep = {};
+    local n = tableCount(list);
+    for (i = 0; i < n; i += 1) {
+        local w = list[i];
+        if (w.bucket == bucket) {
+            w.purged = true;
+        } else if (!?w.done) {
+            keep[tableCount(keep)] = w;
+        }
+    }
+    return keep;
+};
+
+// a purge of a bucket (the popup purges its own when it closes) also drops its requests that wait here, or whose answer
+// is due next frame
+global FASTERCOMMUNITY_Purge = function(bucket) {
+    local info = FASTERCOMMUNITY_Info;
+    info.waiting = FASTERCOMMUNITY_InfoKeep(info.waiting, bucket);
+    info.later = FASTERCOMMUNITY_InfoKeep(info.later, bucket);
+    return FASTERCOMMUNITY_InfoEngine.Purge(bucket);
+};
+
+if (!?FASTERCOMMUNITY_InfoEngine) {
+    global FASTERCOMMUNITY_InfoEngine = {
+        LikeGet = Watermelon_LevelHearts_Get, QueuedGet = Watermelon_Queued_Get, FollowingGet = Watermelon_Following_Get,
+        LeaderboardPage = Watermelon_Leaderboard_Page, LeaderboardNear = Watermelon_Leaderboard_Near,
+        LikePost = Watermelon_LevelHearts_Post, LikeDelete = Watermelon_LevelHearts_Delete,
+        QueuedPut = Watermelon_Queued_Put, QueuedDelete = Watermelon_Queued_Delete,
+        FollowingPut = Watermelon_Following_Put, FollowingDelete = Watermelon_Following_Delete,
+        Purge = Watermelon_Purge,
+        LeaderboardPost = Watermelon_Leaderboard_Post, RecordPost = Watermelon_Record_Post
+    };
+    global Watermelon_Leaderboard_Post = FASTERCOMMUNITY_Leaderboard_Post;
+    global Watermelon_Record_Post = FASTERCOMMUNITY_Record_Post;
+    global Watermelon_LevelHearts_Get = FASTERCOMMUNITY_LevelHearts_Get;
+    global Watermelon_Queued_Get = FASTERCOMMUNITY_Queued_Get;
+    global Watermelon_Following_Get = FASTERCOMMUNITY_Following_Get;
+    global Watermelon_Leaderboard_Page = FASTERCOMMUNITY_Leaderboard_Page;
+    global Watermelon_Leaderboard_Near = FASTERCOMMUNITY_Leaderboard_Near;
+    global Watermelon_LevelHearts_Post = FASTERCOMMUNITY_LevelHearts_Post;
+    global Watermelon_LevelHearts_Delete = FASTERCOMMUNITY_LevelHearts_Delete;
+    global Watermelon_Queued_Put = FASTERCOMMUNITY_Queued_Put;
+    global Watermelon_Queued_Delete = FASTERCOMMUNITY_Queued_Delete;
+    global Watermelon_Following_Put = FASTERCOMMUNITY_Following_Put;
+    global Watermelon_Following_Delete = FASTERCOMMUNITY_Following_Delete;
+    global Watermelon_Purge = FASTERCOMMUNITY_Purge;
+}
+
+// (each sign-in starts it over: FASTERCOMMUNITY_Setup)
+
+// a profile's sections (see FASTERCOMMUNITY_ProfileStart)
+global FASTERCOMMUNITY_Queued_Page = function(cb, data, bucket, q) {
+    if (FASTERCOMMUNITY_StartTake({ kind = "queued", q = q, cb = cb, data = data, bucket = bucket })) {
+        return true;
+    }
+    local w = FASTERCOMMUNITY_PageStart(cb, data, "queued " + bucket + " " + FASTERCOMMUNITY_Str(q));
+    if (!?w) {
+        return true;
+    }
+    return FASTERCOMMUNITY_PageSent(w, FASTERCOMMUNITY_Engine.Queued(FASTERCOMMUNITY_PageBack, w, bucket, q));
+};
+global FASTERCOMMUNITY_LevelHearts_Page = function(cb, data, bucket, user, q) {
+    if (FASTERCOMMUNITY_StartTake({ kind = "likes", user = user, q = q, cb = cb, data = data, bucket = bucket })) {
+        return true;
+    }
+    local w = FASTERCOMMUNITY_PageStart(cb, data, "likes " + bucket + " " + FASTERCOMMUNITY_Str(user) + " " + FASTERCOMMUNITY_Str(q));
+    if (!?w) {
+        return true;
+    }
+    return FASTERCOMMUNITY_PageSent(w, FASTERCOMMUNITY_Engine.LevelHearts(FASTERCOMMUNITY_PageBack, w, bucket, user, q));
+};
+global FASTERCOMMUNITY_Followers_Page = function(cb, data, bucket, user, q) {
+    if (FASTERCOMMUNITY_StartTake({ kind = "followers", user = user, q = q, cb = cb, data = data, bucket = bucket })) {
+        return true;
+    }
+    local w = FASTERCOMMUNITY_PageStart(cb, data, "followers " + bucket + " " + FASTERCOMMUNITY_Str(user) + " " + FASTERCOMMUNITY_Str(q));
+    if (!?w) {
+        return true;
+    }
+    return FASTERCOMMUNITY_PageSent(w, FASTERCOMMUNITY_Engine.Followers(FASTERCOMMUNITY_PageBack, w, bucket, user, q));
+};
+global FASTERCOMMUNITY_Following_Page = function(cb, data, bucket, user, q) {
+    if (FASTERCOMMUNITY_StartTake({ kind = "following", user = user, q = q, cb = cb, data = data, bucket = bucket })) {
+        return true;
+    }
+    local w = FASTERCOMMUNITY_PageStart(cb, data, "following " + bucket + " " + FASTERCOMMUNITY_Str(user) + " " + FASTERCOMMUNITY_Str(q));
+    if (!?w) {
+        return true;
+    }
+    return FASTERCOMMUNITY_PageSent(w, FASTERCOMMUNITY_Engine.Following(FASTERCOMMUNITY_PageBack, w, bucket, user, q));
+};
+
+// faster-community: the community tabs' banners and the news image. The side panel asks for each when its state is first
+// shown (a More tab's banner when that tab is opened, the news image with the news), one request each, ~0.7 s each on the
+// Vita. Once a sign-in's handshake is done, all of them (the game's lists of featured tabs and news say which there are)
+// are asked for as one image, an atlas (soundshapesserver: ThumbnailAtlasService.GetImagesAsync), kept for the session; a
+// state's image is then its cell of it (CommunityScreenMore.gm.edit, CommunityScreenSidePanel.gm.edit), straight away, or
+// once the atlas is here. One asked for before the handshake is done waits for it (they went ahead of it, which waited
+// behind them). With a server without the API, or when the atlas can't be had, each is asked for as before.
+global FASTERCOMMUNITY_IMAGES_WAIT_MS = 15000;
+global FASTERCOMMUNITY_IMAGE_COLUMNS = 2; // as the server makes it
+global FASTERCOMMUNITY_ImageMarkers = { { marker = "~communityTab:", part = "t_" }, { marker = "~news:", part = "n_" } };
+global FASTERCOMMUNITY_ATLAS_IMAGES_NONE = 0;
+global FASTERCOMMUNITY_ATLAS_IMAGES_ON_ITS_WAY = 1;
+global FASTERCOMMUNITY_ATLAS_IMAGES_HERE = 2;
+global FASTERCOMMUNITY_ATLAS_IMAGES_FAILED = 3;
+
+// the session's image atlas: the images it has (cellOf[url]), the requests waiting for it, and those waiting for the
+// handshake (held), as each sign-in starts it
+global FASTERCOMMUNITY_ImagesReset = function() {
+    global FASTERCOMMUNITY_Images = {
+        state = FASTERCOMMUNITY_ATLAS_IMAGES_NONE, cellOf = {}, count = 0, texture = null, waiting = {}, held = {}, heldMs = 0,
+        ticking = false
+    };
+};
+FASTERCOMMUNITY_ImagesReset();
+
+// what a banner's or news image's url stands for in an image atlas ({ part, base, suffix }), or null for another url:
+// ".../~communityTab:<id>/~content:thumbnail/data<suffix>" gives { part = "t_<id>", base = "...", suffix }
+global FASTERCOMMUNITY_ImagePart = function(url) {
+    if (!?url || typeName(url) != "string") {
+        return null;
+    }
+    local tail = "/~content:thumbnail/data";
+    for (i = 0; i < 2; i += 1) {
+        local m = FASTERCOMMUNITY_ImageMarkers[i];
+        local at = url.Find(m.marker);
+        if (at < 0) {
+            continue;
+        }
+        local idStart = at + m.marker.Length();
+        local end = url.Find(tail, idStart);
+        if (end <= idStart) {
+            continue;
+        }
+        local suffixStart = end + tail.Length();
+        return {
+            part = m.part + url.Mid(idStart, end - idStart),
+            base = url.Mid(0, at),
+            suffix = url.Mid(suffixStart, url.Length() - suffixStart)
+        };
+    }
+    return null;
+};
+
+// the images the side panel can ask for: each featured tab's banner (the More menu's), and the news's image (vitaImage,
+// which the Vita has it as, with news-image-fix)
+global FASTERCOMMUNITY_ImageUrls = function() {
+    local urls = {};
+    local featured = WatermelonGlobals_GetFeaturedSearches();
+    if (?featured) {
+        for (i = 0; ?featured[i]; i += 1) {
+            if (?featured[i].imageUrl && featured[i].imageUrl != "") {
+                urls[tableCount(urls)] = featured[i].imageUrl;
+            }
+        }
+    }
+    local news = WatermelonGlobals_GetNews();
+    if (?news && ?news[0]) {
+        if (?news[0].vitaImage && news[0].vitaImage != "") {
+            urls[tableCount(urls)] = news[0].vitaImage;
+        } else if (?news[0].image && news[0].image != "") {
+            urls[tableCount(urls)] = news[0].image;
+        }
+    }
+    return urls;
+};
+
+// asks for the session's image atlas (once), with every image the side panel can ask for, and the urls of requests held
+// for the handshake too
+global FASTERCOMMUNITY_ImagesStart = function() {
+    local im = FASTERCOMMUNITY_Images;
+    if (im.state != FASTERCOMMUNITY_ATLAS_IMAGES_NONE || !?SERVERAPI_IsAvailable || !SERVERAPI_IsAvailable()) {
+        return;
+    }
+    local urls = FASTERCOMMUNITY_ImageUrls();
+    local nh = tableCount(im.held);
+    for (i = 0; i < nh; i += 1) {
+        urls[tableCount(urls)] = im.held[i].url;
+    }
+    local ids = "";
+    local first = null;
+    local n = tableCount(urls);
+    for (i = 0; i < n && im.count < 16; i += 1) {
+        local part = FASTERCOMMUNITY_ImagePart(urls[i]);
+        if (!?part || ?im.cellOf[urls[i]]) {
+            continue;
+        }
+        if (!?first) {
+            first = part;
+        } else {
+            ids = ids + ".";
+        }
+        ids = ids + part.part;
+        im.cellOf[urls[i]] = im.count;
+        im.count += 1;
+    }
+    if (im.count == 0) {
+        im.state = FASTERCOMMUNITY_ATLAS_IMAGES_FAILED;
+        FASTERCOMMUNITY_ImagesRelease();
+        return;
+    }
+    im.state = FASTERCOMMUNITY_ATLAS_IMAGES_ON_ITS_WAY;
+    local url = first.base + "~fcatlas:images/~content:" + ids + "/data" + first.suffix;
+    print("faster-community: " + im.count + " side panel images asked for as one atlas");
+    if (!FASTERCOMMUNITY_ImageEngine(FASTERCOMMUNITY_ImagesBack, im, 99, url)) {
+        FASTERCOMMUNITY_ImagesBack(im, null, null);
+        return;
+    }
+    // those held for the handshake now wait for the atlas
+    for (i = 0; i < nh; i += 1) {
+        im.waiting[tableCount(im.waiting)] = im.held[i];
+    }
+    im.held = {};
+};
+
+global FASTERCOMMUNITY_ImagesBack = function(im, texture, serverMessage) {
+    if (im != FASTERCOMMUNITY_Images) {
+        return; // an earlier sign-in's
+    }
+    if (!?texture || !texture.isValid()) {
+        print("faster-community: the image atlas couldn't be had; the side panel's images are asked for on their own");
+        im.state = FASTERCOMMUNITY_ATLAS_IMAGES_FAILED;
+    } else {
+        im.state = FASTERCOMMUNITY_ATLAS_IMAGES_HERE;
+        im.texture = texture;
+        print("faster-community: the image atlas is here, for " + im.count + " images");
+    }
+    local waiting = im.waiting;
+    im.waiting = {};
+    local n = tableCount(waiting);
+    for (i = 0; i < n; i += 1) {
+        FASTERCOMMUNITY_ImageGive(waiting[i]);
+    }
+    FASTERCOMMUNITY_ImagesRelease();
+};
+
+// request r ({ cb, data, bucket, url }): its cell of the atlas, when it's in it and here, or asked for on its own
+global FASTERCOMMUNITY_ImageGive = function(r) {
+    local im = FASTERCOMMUNITY_Images;
+    local cell = im.cellOf[r.url];
+    if (im.state == FASTERCOMMUNITY_ATLAS_IMAGES_HERE && ?cell) {
+        local rows = (im.count + FASTERCOMMUNITY_IMAGE_COLUMNS - 1) / FASTERCOMMUNITY_IMAGE_COLUMNS;
+        // a cell of it, as a quad of 1 x 1 around 0, 0, which the state draws scaled to its image's size
+        r.data.fcImage = { batch = im, shape = FASTERCOMMUNITY_CellShape(im.texture, FASTERCOMMUNITY_IMAGE_COLUMNS, rows, cell, 0.5, 0.5) };
+        return;
+    }
+    if (!FASTERCOMMUNITY_ImageEngine(r.cb, r.data, r.bucket, r.url)) {
+        local f = r.cb;
+        f(r.data, null);
+    }
+};
+
+// requests held for the handshake go on their own when there won't be an atlas
+global FASTERCOMMUNITY_ImagesRelease = function() {
+    local im = FASTERCOMMUNITY_Images;
+    local held = im.held;
+    im.held = {};
+    local n = tableCount(held);
+    for (i = 0; i < n; i += 1) {
+        FASTERCOMMUNITY_ImageGive(held[i]);
+    }
+};
+
+global FASTERCOMMUNITY_GetContentImage = function(cb, data, bucket, url) {
+    global SERVERAPI;
+    local im = FASTERCOMMUNITY_Images;
+    if (!?data || !?FASTERCOMMUNITY_ImagePart(url) || !?SERVERAPI || SERVERAPI.serverState == SERVERAPI_SERVER_UNSUPPORTED
+        || im.state == FASTERCOMMUNITY_ATLAS_IMAGES_FAILED) {
+        return FASTERCOMMUNITY_ImageEngine(cb, data, bucket, url);
+    }
+    local r = { cb = cb, data = data, bucket = bucket, url = url };
+    if (im.state == FASTERCOMMUNITY_ATLAS_IMAGES_HERE) {
+        FASTERCOMMUNITY_ImageGive(r);
+        return true;
+    }
+    if (im.state == FASTERCOMMUNITY_ATLAS_IMAGES_ON_ITS_WAY) {
+        if (?im.cellOf[url]) {
+            im.waiting[tableCount(im.waiting)] = r;
+            return true;
+        }
+        return FASTERCOMMUNITY_ImageEngine(cb, data, bucket, url);
+    }
+    // the atlas isn't asked for yet: once the handshake is done (or asked for now, when it is)
+    im.held[tableCount(im.held)] = r;
+    if (SERVERAPI.serverState == SERVERAPI_SERVER_AVAILABLE) {
+        FASTERCOMMUNITY_ImagesStart();
+    } else if (!im.ticking) {
+        im.ticking = true;
+        im.heldMs = 0;
+        GAMEUPDATEDATA.registerAction({
+            im = im,
+            update = function(msElapsed) {
+                return FASTERCOMMUNITY_ImagesHeldTick(this.im, msElapsed);
+            }
+        });
+    }
+    return true;
+};
+
+// each frame while requests are held for the handshake: true once they aren't
+global FASTERCOMMUNITY_ImagesHeldTick = function(im, msElapsed) {
+    global SERVERAPI;
+    if (im != FASTERCOMMUNITY_Images || tableCount(im.held) == 0) {
+        im.ticking = false;
+        return true;
+    }
+    im.heldMs += msElapsed;
+    if (?SERVERAPI && SERVERAPI.serverState == SERVERAPI_SERVER_AVAILABLE) {
+        im.ticking = false;
+        FASTERCOMMUNITY_ImagesStart();
+        return true;
+    }
+    if (!?SERVERAPI || SERVERAPI.serverState == SERVERAPI_SERVER_UNSUPPORTED || im.heldMs > FASTERCOMMUNITY_IMAGES_WAIT_MS) {
+        print("faster-community: " + tableCount(im.held) + " side panel images asked for on their own (no API)");
+        im.ticking = false;
+        FASTERCOMMUNITY_ImagesRelease();
+        return true;
+    }
+    return false;
+};
+
+// a state is done with its cell of the image atlas (which is kept for the session)
+global FASTERCOMMUNITY_ImageRelease = function(state) {
+    state.fcImage = null;
+};
+
+// cell of an atlas texture of cols x rows cells, as a 4 point strip of hw x hh around 0, 0 (texture coordinates from 0 to
+// the texture's extent, left to right and bottom to top, as FASTERCOMMUNITY_AtlasShape makes them)
+global FASTERCOMMUNITY_CellShape = function(texture, cols, rows, cell, hw, hh) {
+    local ex = 1.0;
+    local ey = 1.0;
+    local ext = texture.getTextureExt();
+    if (?ext) {
+        ex = ext.x;
+        ey = ext.y;
+    }
+    local col = cell % cols;
+    local row = cell / cols;
+    local u0 = ex * MATH_REAL(col) / MATH_REAL(cols);
+    local u1 = ex * MATH_REAL(col + 1) / MATH_REAL(cols);
+    local vTop = ey * (1.0 - MATH_REAL(row) / MATH_REAL(rows));
+    local vBottom = ey * (1.0 - MATH_REAL(row + 1) / MATH_REAL(rows));
+    local shape = Video.beginShape(SHAPETYPE_TRIANGLESTRIP, 4);
+    shape.plotVertex(hw, -hh, 0, u1, vBottom);
+    shape.plotVertex(-hw, -hh, 0, u0, vBottom);
+    shape.plotVertex(hw, hh, 0, u1, vTop);
+    shape.plotVertex(-hw, hh, 0, u0, vTop);
+    shape.endShape();
+    return shape;
+};
+
+// (each sign-in starts it over: FASTERCOMMUNITY_Setup)
+
+if (!?FASTERCOMMUNITY_ImageEngine) {
+    global FASTERCOMMUNITY_ImageEngine = Watermelon_GetContentImage;
+    global Watermelon_GetContentImage = FASTERCOMMUNITY_GetContentImage;
+}
+
+// faster-community: a community level's data, preloaded while its info popup is open, so Play starts it straight away
+// instead of after its download (one request, as Play's own: Watermelon_GetLevelData). It starts once the popup has
+// nothing else to load: its leaderboard has no page that isn't loaded (a leaderboard with more pages isn't preloaded
+// for, as paging through it would wait behind the download: the game sends one request at a time), no level info is on
+// its way, and FASTERCOMMUNITY_PRELOAD_QUIET_MS has passed. It goes in the popup's own bucket, so closing the popup
+// (which purges that bucket) cancels it; what it brought is used once, by Play in that popup, or dropped with the popup.
+global FASTERCOMMUNITY_PRELOAD_QUIET_MS = 300;
+global FASTERCOMMUNITY_PRELOAD_NONE = 0;
+global FASTERCOMMUNITY_PRELOAD_ON_ITS_WAY = 1;
+global FASTERCOMMUNITY_PRELOAD_HERE = 2;
+global FASTERCOMMUNITY_Preload = { state = FASTERCOMMUNITY_PRELOAD_NONE, key = null, quietMs = 0 };
+
+// next to a popup's heart (like) button, at its author's name's height, once its level is preloading: "Preloading..."
+// until it is here, then "Ready". Drawn with the heart button (buttons are drawn in their own space, the author's too).
+global FASTERCOMMUNITY_LikeButtonDraw = function(drawList) {
+    local own = this.fcOwnDrawLabel;
+    this:own(drawList);
+    local pre = FASTERCOMMUNITY_Preload;
+    local popup = this.parent;
+    if (!?popup || !?popup.Process || pre.popup != popup.Process.getObjectID() || ?pre.waiter) {
+        return;
+    }
+    local text = null;
+    if (pre.state == FASTERCOMMUNITY_PRELOAD_ON_ITS_WAY) {
+        text = "Preloading...";
+    } else if (pre.state == FASTERCOMMUNITY_PRELOAD_HERE) {
+        text = "Ready";
+    }
+    if (!?text) {
+        return;
+    }
+    local y = this.cy;
+    if (?popup.authorButton) {
+        y = popup.authorButton.cy;
+    }
+    drawList.pushMatrix();
+    drawList.translate(this.cx - this.w / 2.0 - SW * 0.6, y - SW * 0.3, -ZINCER);
+    drawList.setColour("cory_grey");
+    FONTHELPER_SetNormalSmallFont(drawList);
+    drawList.printUntranslated(-popup.TEXT_TITLE_WIDTH, 0, 0, 0, text, SW * 0.9, TEXTALIGN_RIGHT);
+    drawList.popMatrix();
+};
+
+global FASTERCOMMUNITY_PreloadKey = function(levelId, uploadId) {
+    return FASTERCOMMUNITY_Str(levelId) + "/" + FASTERCOMMUNITY_Str(uploadId);
+};
+
+// true when popup proc has nothing more to load: its leaderboard (both ways) and its level info
+global FASTERCOMMUNITY_PopupSettled = function(proc) {
+    local d = proc.leaderboardData;
+    if (!?d || d.loading || !?d.currentPage || !?d.currentPage.numResults) {
+        return false;
+    }
+    // a page of it that isn't loaded, after the next one or before the previous one
+    if ((?d.nextPage && ?d.nextPage.nextToken) || (?d.prevPage && ?d.prevPage.prevToken)) {
+        return false;
+    }
+    return FASTERCOMMUNITY_Info.sending == 0 && tableCount(FASTERCOMMUNITY_Info.waiting) == 0;
+};
+
+// each frame
+global FASTERCOMMUNITY_PreloadTick = function(msElapsed) {
+    local pre = FASTERCOMMUNITY_Preload;
+    local proc = GameSystem.getProcess("Platformer_CommunityLevelInfoPopup");
+    local id = null;
+    if (?proc) {
+        id = proc.Process.getObjectID();
+    }
+    if (pre.state != FASTERCOMMUNITY_PRELOAD_NONE && pre.popup != id) {
+        // its popup is closed (and its bucket purged, which cancels Play's own request too): dropped
+        print("faster-community: the level preload is dropped with its popup (" + pre.key + ")");
+        pre.state = FASTERCOMMUNITY_PRELOAD_NONE;
+        pre.key = null;
+        pre.levelTable = null;
+        pre.waiter = null;
+    }
+    if (!?proc || !?proc.levelVersionID || !?proc.playButton || proc.playButton.isDisabled() || !OnlineCoordinator_IsOnline()
+        || pre.state != FASTERCOMMUNITY_PRELOAD_NONE || pre.donePopup == id || !FASTERCOMMUNITY_PopupSettled(proc)) {
+        pre.quietMs = 0;
+        return;
+    }
+    pre.quietMs += msElapsed;
+    if (pre.quietMs < FASTERCOMMUNITY_PRELOAD_QUIET_MS) {
+        return;
+    }
+    local r = {};
+    Watermelon_ParseLevelObjectString(proc.levelVersionID, r);
+    if (!?r.levelId || r.levelId == "") {
+        return;
+    }
+    pre.state = FASTERCOMMUNITY_PRELOAD_ON_ITS_WAY;
+    pre.key = FASTERCOMMUNITY_PreloadKey(r.levelId, r.uploadId);
+    pre.popup = id;
+    pre.donePopup = id; // once a popup
+    pre.waiter = null;
+    pre.levelTable = null;
+    pre.sentMs = GameSystem.getMSAlive();
+    pre.token = {}; // tells this preload's answer from an earlier one's
+    print("faster-community: preloading the level (" + pre.key + ")");
+    if (?proc.likeButton && !?proc.likeButton.fcOwnDrawLabel) {
+        proc.likeButton.fcOwnDrawLabel = proc.likeButton.drawLabel;
+        proc.likeButton.drawLabel = FASTERCOMMUNITY_LikeButtonDraw;
+    }
+    if (!FASTERCOMMUNITY_LevelDataEngine(FASTERCOMMUNITY_PreloadBack, pre.token, proc.REQUEST_BUCKET, r.levelId, r.uploadId)) {
+        pre.state = FASTERCOMMUNITY_PRELOAD_NONE;
+        pre.key = null;
+    }
+};
+
+global FASTERCOMMUNITY_PreloadBack = function(token, levelTable, errcode) {
+    local pre = FASTERCOMMUNITY_Preload;
+    if (pre.token != token || pre.state != FASTERCOMMUNITY_PRELOAD_ON_ITS_WAY) {
+        return; // dropped (purged with its popup)
+    }
+    print("faster-community: the level preload is here in " + (GameSystem.getMSAlive() - pre.sentMs) + " ms (err " + errcode + ")");
+    local w = pre.waiter;
+    if (?w) {
+        // Play was pressed while it came: its answer
+        pre.state = FASTERCOMMUNITY_PRELOAD_NONE;
+        pre.key = null;
+        local f = w.cb;
+        f(w.data, levelTable, errcode);
+        return;
+    }
+    if (errcode != 0) {
+        pre.state = FASTERCOMMUNITY_PRELOAD_NONE; // Play asks for it itself, as before
+        pre.key = null;
+        return;
+    }
+    pre.state = FASTERCOMMUNITY_PRELOAD_HERE;
+    pre.levelTable = levelTable;
+};
+
+// Play's request: answered from the preload, or waiting for it, when it is this level's
+global FASTERCOMMUNITY_GetLevelData = function(cb, data, bucket, levelId, uploadId) {
+    local pre = FASTERCOMMUNITY_Preload;
+    if (pre.state != FASTERCOMMUNITY_PRELOAD_NONE && pre.key == FASTERCOMMUNITY_PreloadKey(levelId, uploadId)) {
+        if (pre.state == FASTERCOMMUNITY_PRELOAD_ON_ITS_WAY) {
+            print("faster-community: Play waits for the level preload");
+            pre.waiter = { cb = cb, data = data };
+            return true;
+        }
+        print("faster-community: Play uses the level preload");
+        local levelTable = pre.levelTable;
+        pre.state = FASTERCOMMUNITY_PRELOAD_NONE;
+        pre.key = null;
+        pre.levelTable = null;
+        GAMEUPDATEDATA.registerAction({
+            cb = cb, data = data, levelTable = levelTable,
+            update = function(msElapsed) {
+                local f = this.cb;
+                f(this.data, this.levelTable, 0);
+                return true; // done
+            }
+        });
+        return true;
+    }
+    return FASTERCOMMUNITY_LevelDataEngine(cb, data, bucket, levelId, uploadId);
+};
+
+if (!?FASTERCOMMUNITY_LevelDataEngine) {
+    global FASTERCOMMUNITY_LevelDataEngine = Watermelon_GetLevelData;
+    global Watermelon_GetLevelData = FASTERCOMMUNITY_GetLevelData;
+}
+
+// faster-community: what needs the game's GAMEUPDATEDATA or server-api-client, which aren't there yet when this script is
+// loaded (Main loads it, before it makes GAMEUPDATEDATA and before mod-core loads the mods): done once they are, from the
+// community screen's first frame (FASTERCOMMUNITY_InfoTick), and here, in case they already are. Each part once.
+// faster-community: leaving the menu for a level (PERSISTENTDATAHELPER_SaveMainMenuState, which keeps the community
+// screen's tabs and panels for when you come back): the atlases faster-community has loaded (the pages' thumbnails, the
+// album icons, the side panel's images) are unloaded, and what used them is made to ask for them again when it is shown.
+// Kept, they took texture memory a level needed; and back in the menu, panels drew them as if they were still there.
+global FASTERCOMMUNITY_LeavingMenu = function(communityScreen) {
+    local holders = {};
+    local panelsOf = function(results, holders) {
+        if (!?results || typeName(results) != "table" || !?results.panels) {
+            return;
+        }
+        foreach (p in results.panels) {
+            if (?p && typeName(p) == "table" && ?p.fcAtlas) {
+                holders[tableCount(holders)] = p.fcAtlas;
+                p.fcAtlasShape = null;
+                if (p.screenshotStatus == 2 || p.screenshotStatus == 1) { // RESPONSE_RECEIVED, WAITING_FOR_RESPONSE
+                    p.screenshotStatus = 0;                                // NO_REQUEST: asked for again when shown
+                }
+            }
+        }
+    };
+    if (?communityScreen && ?communityScreen.tabs) {
+        // its tabs by index: the list (an ARRAYHELPER) also holds its size and methods
+        local numTabs = communityScreen.tabs.size;
+        if (!?numTabs) {
+            numTabs = 15; // as the game's own restore goes through them (PersistentDataHelper.gm)
+        }
+        for (j = 0; j < numTabs; j += 1) {
+            local tab = communityScreen.tabs[j];
+            if (?tab && typeName(tab) == "table") {
+                panelsOf(tab.results, holders);
+                panelsOf(tab.prevResults, holders);
+                panelsOf(tab.nextResults, holders);
+            }
+        }
+        // the Online Albums list keeps its own (see PersistentDataHelper.gm)
+        if (?communityScreen.sidePanel && ?communityScreen.sidePanel.state && ?communityScreen.sidePanel.ONLINEALBUMS_STATE) {
+            local albums = communityScreen.sidePanel.state.stateData[communityScreen.sidePanel.ONLINEALBUMS_STATE];
+            if (?albums && ?albums.internalStates && ?albums.ALBUMLIST_INTERNALSTATEID) {
+                local kept = albums.internalStates[albums.ALBUMLIST_INTERNALSTATEID].persistentData;
+                if (?kept) {
+                    panelsOf(kept.results, holders);
+                    panelsOf(kept.prevResults, holders);
+                    panelsOf(kept.nextResults, holders);
+                }
+            }
+        }
+    }
+    foreach (h in FASTERCOMMUNITY_AtlasHolders) {
+        holders[tableCount(holders)] = h;
+    }
+    // nothing draws them from now on (their holders forget them); they are unloaded once the menu is gone, not now: the
+    // menu still draws this frame and its exit (and unloading a texture a frame still draws crashed the game)
+    local textures = {};
+    foreach (h in holders) {
+        if (?h.texture) {
+            textures[tableCount(textures)] = h.texture;
+            h.texture = null;
+        }
+        h.status = FASTERCOMMUNITY_ATLAS_NOT_ASKED;
+        h.shapes = 0;
+    }
+    global FASTERCOMMUNITY_AtlasHolders = {};
+    local im = FASTERCOMMUNITY_Images;
+    if (?im.texture) {
+        textures[tableCount(textures)] = im.texture;
+        im.texture = null; // the side panel's states still have it (their fcImage.batch): they stop drawing it
+        im.state = FASTERCOMMUNITY_ATLAS_IMAGES_NONE;
+    }
+    FASTERCOMMUNITY_ImagesReset(); // asked for again, as one, by the side panel back in the menu
+    print("faster-community: leaving the menu: " + tableCount(textures) + " atlases to unload once it's gone");
+    if (tableCount(textures) == 0) {
+        return;
+    }
+    GAMEUPDATEDATA.registerAction({
+        textures = textures,
+        frames = 0,
+        update = function(msElapsed) {
+            if (?FASTERCOMMUNITY_CommunityProcess() || ?GameSystem.getProcess("Platformer_MainMenu5PS3_CommunityScreen")) {
+                this.frames = 0;
+                return false; // the menu is still there
+            }
+            this.frames += 1;
+            if (this.frames < 3) {
+                return false; // and a few frames more, for what it drew last
+            }
+            foreach (t in this.textures) {
+                Video.unloadTextureByHandle(t, FILEHELPER_AREA_SAVEDATA);
+            }
+            print("faster-community: " + tableCount(this.textures) + " atlases unloaded, the menu gone");
+            return true; // done
+        }
+    });
+};
+
+global FASTERCOMMUNITY_Setup = function() {
+    if (!?FASTERCOMMUNITY_SaveMenuEngine && ?PERSISTENTDATAHELPER_SaveMainMenuState) {
+        global FASTERCOMMUNITY_SaveMenuEngine = PERSISTENTDATAHELPER_SaveMainMenuState;
+        global PERSISTENTDATAHELPER_SaveMainMenuState = function(mainMenuProc, campaignScreen, editScreen, communityScreen, beatSchoolProc) {
+            FASTERCOMMUNITY_LeavingMenu(communityScreen);
+            return FASTERCOMMUNITY_SaveMenuEngine(mainMenuProc, campaignScreen, editScreen, communityScreen, beatSchoolProc);
+        };
+    }
+    if (!?FASTERCOMMUNITY_PreloadTicking && ?GAMEUPDATEDATA) {
+        global FASTERCOMMUNITY_PreloadTicking = true;
+        GAMEUPDATEDATA.registerAction({
+            update = function(msElapsed) {
+                FASTERCOMMUNITY_PreloadTick(msElapsed);
+                return false; // never done
+            }
+        });
+    }
+    // each sign-in to a server with the API starts the batches, the level info and the image atlas over
+    if (?SERVERAPI_OnLogin && !?FASTERCOMMUNITY_StartOnLogin) {
+        global FASTERCOMMUNITY_StartOnLogin = { execute = function() { FASTERCOMMUNITY_StartReset(); } };
+        SERVERAPI_OnLogin(FASTERCOMMUNITY_StartOnLogin);
+    }
+    if (?SERVERAPI_OnLogin && !?FASTERCOMMUNITY_InfoOnLogin) {
+        global FASTERCOMMUNITY_InfoOnLogin = { execute = function() { FASTERCOMMUNITY_InfoReset(); } };
+        SERVERAPI_OnLogin(FASTERCOMMUNITY_InfoOnLogin);
+    }
+    if (?SERVERAPI_OnLogin && !?FASTERCOMMUNITY_ImagesOnLogin) {
+        global FASTERCOMMUNITY_ImagesOnLogin = { execute = function() { FASTERCOMMUNITY_ImagesReset(); } };
+        SERVERAPI_OnLogin(FASTERCOMMUNITY_ImagesOnLogin);
+    }
+};
+FASTERCOMMUNITY_Setup();
+
+if (!?FASTERCOMMUNITY_Engine) {
+    global FASTERCOMMUNITY_Engine = {
+        Index = Watermelon_Index_Page,
+        ActivityStream = Watermelon_ActivityStream_Page,
+        Albums = Watermelon_Albums_Page,
+        Album = Watermelon_Album_Page,
+        Queued = Watermelon_Queued_Page,
+        LevelHearts = Watermelon_LevelHearts_Page,
+        Followers = Watermelon_Followers_Page,
+        Following = Watermelon_Following_Page
+    };
+    global Watermelon_Queued_Page = FASTERCOMMUNITY_Queued_Page;
+    global Watermelon_LevelHearts_Page = FASTERCOMMUNITY_LevelHearts_Page;
+    global Watermelon_Followers_Page = FASTERCOMMUNITY_Followers_Page;
+    global Watermelon_Following_Page = FASTERCOMMUNITY_Following_Page;
+    global Watermelon_Index_Page = FASTERCOMMUNITY_Index_Page;
+    global Watermelon_ActivityStream_Page = FASTERCOMMUNITY_ActivityStream_Page;
+    global Watermelon_Albums_Page = FASTERCOMMUNITY_Albums_Page;
+    global Watermelon_Album_Page = FASTERCOMMUNITY_Album_Page;
+}

@@ -1,0 +1,7 @@
+# faster-community: publishing a level from the editor doesn't set it as your profile's featured level: featured levels
+# aren't a feature of the game (see Platformer/WinScreenProcess.gm.edit), so it was a request, ~0.7 s on the Vita, for nothing.
+@@ find any-indent
+Watermelon_FeaturedLevel_Post(null, null, 1, levelID);
+@@ replace
+// Watermelon_FeaturedLevel_Post(null, null, 1, levelID); // faster-community: unused
+@@ end

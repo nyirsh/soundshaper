@@ -1,0 +1,62 @@
+# faster-community: the level info popup slides in and out by the same part of the way each frame whatever the frame
+# took (the game moved by exp(-ms/10) of the way, which only suits 60 frames a second), and quicker: it is gone
+# (and its process ends) in about 12 frames instead of 22.
+@@ find any-indent
+this.slideInPerc-=this.slideInPerc*MATHUTIL_CalculateExponentialDecay(1.0 / 10.0, msElapsed);
+@@ replace
+this.slideInPerc-=this.slideInPerc*MATHUTIL_CalculateExponentialDecayReversed(1.0 / 45.0, msElapsed); // faster-community: was Decay(1/10)
+@@ end
+
+@@ find any-indent
+this.slideOutPerc += (1.0 - this.slideOutPerc) * MATHUTIL_CalculateExponentialDecay(1.0 / 10.0, msElapsed);
+@@ replace
+this.slideOutPerc += (1.0 - this.slideOutPerc) * MATHUTIL_CalculateExponentialDecayReversed(1.0 / 45.0, msElapsed); // faster-community: was Decay(1/10)
+@@ end
+
+# faster-community: no request for your profile's featured level when the popup is for one of your own levels. Its
+# answer only set isLevelLikedTable.featured and enabled the More menu's favourite button, which the game has commented
+# out (CommunityLevelInfoMoreBase.gm: "Set this as your featured level"), and nothing reads featured: it cost ~0.7 s on the
+# Vita, and held up the popup's other requests, for nothing.
+@@ find any-indent
+Watermelon_FeaturedLevel_Get(infoPopupCallback_getFeatured, cbd, this.REQUEST_BUCKET, this.authorID);
+@@ replace
+// Watermelon_FeaturedLevel_Get(infoPopupCallback_getFeatured, cbd, this.REQUEST_BUCKET, this.authorID); // faster-community: unused
+@@ end
+
+# faster-community: a level whose panel got its thumbnail from the page's atlas has no texture of its own for the popup
+# to show: it showed white. It shows the panel's cell of the atlas instead, at the popup's size.
+@@ find any-indent
+// level screenshot
+if (?this.parent.panel.screenshotTexture) {
+@@ replace
+// level screenshot
+local fcPanel = this.parent.panel;
+local fcAtlasCell = !?fcPanel.screenshotTexture && ?fcPanel.fcAtlasShape && ?fcPanel.fcAtlas && ?fcPanel.fcAtlas.texture;
+if (?fcPanel.screenshotTexture || fcAtlasCell) {
+@@ end
+
+@@ find any-indent
+drawList.drawTextureByHandle(
+    -this.parent.SCREENSHOT_WIDTH / 2.0, -this.parent.SCREENSHOT_HEIGHT / 2.0,
+    this.parent.SCREENSHOT_WIDTH / 2.0, -this.parent.SCREENSHOT_HEIGHT / 2.0,
+    this.parent.SCREENSHOT_WIDTH / 2.0, this.parent.SCREENSHOT_HEIGHT / 2.0,
+    -this.parent.SCREENSHOT_WIDTH / 2.0, this.parent.SCREENSHOT_HEIGHT / 2.0,
+    this.parent.panel.screenshotTexture
+);
+@@ replace
+if (fcAtlasCell) {
+    // faster-community: the panel's cell of the atlas, made at the panel's size
+    drawList.pushMatrix();
+    drawList.scale(this.parent.SCREENSHOT_WIDTH / fcPanel.fcAtlasShapeWidth, this.parent.SCREENSHOT_HEIGHT / fcPanel.fcAtlasShapeHeight);
+    drawList.drawShapeWithTexture(fcPanel.fcAtlasShape, fcPanel.fcAtlas.texture);
+    drawList.popMatrix();
+} else {
+    drawList.drawTextureByHandle(
+        -this.parent.SCREENSHOT_WIDTH / 2.0, -this.parent.SCREENSHOT_HEIGHT / 2.0,
+        this.parent.SCREENSHOT_WIDTH / 2.0, -this.parent.SCREENSHOT_HEIGHT / 2.0,
+        this.parent.SCREENSHOT_WIDTH / 2.0, this.parent.SCREENSHOT_HEIGHT / 2.0,
+        -this.parent.SCREENSHOT_WIDTH / 2.0, this.parent.SCREENSHOT_HEIGHT / 2.0,
+        this.parent.panel.screenshotTexture
+    );
+}
+@@ end

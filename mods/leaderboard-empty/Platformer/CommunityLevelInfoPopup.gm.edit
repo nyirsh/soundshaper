@@ -1,0 +1,19 @@
+# leaderboard-empty: the game answers a leaderboard that couldn't be loaded the same way as an empty one (no entries), so
+# the first page's callback notes which it was.
+@@ find any-indent
+callbackData.currentPage.results = result.items;
+@@ replace
+callbackData.currentPage.results = result.items;
+callbackData.leaderboardFailed = null; // leaderboard-empty
+@@ end
+
+@@ find any-indent
+callbackData.currentPage.results = {};
+callbackData.currentPage.numResults = 0;
+callbackData.prevPage.results = {};
+@@ replace
+callbackData.leaderboardFailed = true; // leaderboard-empty
+callbackData.currentPage.results = {};
+callbackData.currentPage.numResults = 0;
+callbackData.prevPage.results = {};
+@@ end

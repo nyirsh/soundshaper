@@ -1,0 +1,14 @@
+# faster-community: the level info popup slides in and out by the same part of the way each frame whatever the frame
+# took (the game moved by exp(-ms/10) of the way, which only suits 60 frames a second), and quicker: it is gone
+# (and its process ends) in about 12 frames instead of 22.
+@@ find any-indent
+this.slideInPerc-=this.slideInPerc*MATHUTIL_CalculateExponentialDecay(1.0 / 10.0, msElapsed);
+@@ replace
+this.slideInPerc-=this.slideInPerc*MATHUTIL_CalculateExponentialDecayReversed(1.0 / 45.0, msElapsed); // faster-community: was Decay(1/10)
+@@ end
+
+@@ find any-indent
+this.slideOutPerc += (1.0 - this.slideOutPerc) * MATHUTIL_CalculateExponentialDecay(1.0 / 10.0, msElapsed);
+@@ replace
+this.slideOutPerc += (1.0 - this.slideOutPerc) * MATHUTIL_CalculateExponentialDecayReversed(1.0 / 45.0, msElapsed); // faster-community: was Decay(1/10)
+@@ end

@@ -1,0 +1,7 @@
+# community-timing: runs the benchmark (SoundShaper/Mods/community-timing.gm) from the community screen's update,
+# every frame, before the screen's own update: it watches for SELECT + L + R and drives the screen while it runs.
+@@ after any-indent
+//If we're not online, set up the CommuntilyLauncher screen and then kill ourselves off.
+@@ insert
+if (?COMMUNITYBENCH_Update) { COMMUNITYBENCH_Update(this, msElapsed); } // community-timing
+@@ end

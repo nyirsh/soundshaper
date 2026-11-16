@@ -1,0 +1,31 @@
+# faster-community: the "More" menu slides up at a steady speed whatever the frame took (the game added exp(-ms/10)
+# each frame, which is 0.19 at 60 frames a second but 0.04 at 30), and a little quicker: about 4 frames.
+@@ find any-indent
+parent.slidePerc+=MATHUTIL_CalculateExponentialDecay(1.0/10.0,msElapsed);
+@@ replace
+parent.slidePerc+=msElapsed/60.0; // faster-community: was Decay(1/10)
+@@ end
+
+# A More tab's banner from the side panel's image atlas (see FASTERCOMMUNITY_GetContentImage in CommunityScreen.gm.edit):
+# its cell of it, drawn where and as big as its own image was.
+@@ find any-indent
+if (?this.customTexture) {
+    local halfWidth = parent.parent.panel_textureSizeX/2.0f;
+@@ replace
+if (?this.fcImage && ?this.fcImage.batch.texture) {
+    // faster-community
+    drawList.pushMatrix();
+    drawList.scale(parent.parent.panel_textureSizeX, parent.parent.panel_textureSizeY);
+    drawList.drawShapeWithTexture(this.fcImage.shape, this.fcImage.batch.texture);
+    drawList.popMatrix();
+} else if (?this.customTexture) {
+    local halfWidth = parent.parent.panel_textureSizeX/2.0f;
+@@ end
+
+@@ after any-indent
+e3hack_destruct_did_not_know_how_to_do_this_properly=function() {
+@@ insert
+if (?FASTERCOMMUNITY_ImageRelease) {
+    FASTERCOMMUNITY_ImageRelease(this); // faster-community
+}
+@@ end

@@ -10,6 +10,9 @@
 // in the same way (3 tries), PSN too if that signed out. Not when a sign-in was cancelled: that was the player's doing.
 //
 // Each step is shown as this mod's status in the Mods list, and signing back in as a toast.
+//
+// Going to the community screen while it signs in shows the sign-in popup for it (as the screen does when you pick a tab
+// offline), so the screen isn't just offline meanwhile; without starting another sign-in.
 
 global AUTOLOGIN;
 if (!?AUTOLOGIN) {
@@ -26,6 +29,7 @@ if (!?AUTOLOGIN) {
         tries = 0,
         wasOnline = false,       // online since the last sign-in, so going offline means it dropped
         offlineMs = 0,
+        popupShown = false,      // the sign-in popup was shown for this sign-in
 
         status = function(text) {
             MODCORE_SetStatus("autologin", text); // which mod-core also logs (to the TTY log too)
@@ -73,6 +77,7 @@ if (!?AUTOLOGIN) {
             }
 
             // signing: wait while it connects; if it ends up offline, try again a little later
+            this.offerPopup();
             if (OnlineCoordinator_IsOnline()) {
                 if (this.reconnecting) {
                     this.watch("Signed back in after the connection dropped");
@@ -140,7 +145,32 @@ if (!?AUTOLOGIN) {
             this.startSigningIn(true);
         },
 
+        // the sign-in popup, once, while it connects and the community screen is shown without a popup of its own
+        offerPopup = function() {
+            if (this.popupShown || !OnlineCoordinator_IsConnecting()) {
+                return;
+            }
+            local community = GameSystem.getProcess("Platformer_MainMenu5_CommunityScreen");
+            if (!?community) {
+                community = GameSystem.getProcess("Platformer_MainMenu5PS3_CommunityScreen");
+            }
+            if (!?community || !?community.isInited || !community.isInited() || !?community.isCurrentRegion || !community.isCurrentRegion()) {
+                return;
+            }
+            if (?GameSystem.getProcess("Platformer_PopupProcess")) {
+                return; // a popup already: the sign-in popup, say, from picking a tab
+            }
+            this.popupShown = true;
+            MODCORE_Log("autologin", "the community screen while signing in: showing the sign-in popup");
+            // the popup asks to go online as it opens: not again, the sign-in this is waiting for is already going
+            local goOnline = GAMEUPDATEDATA.goOnline;
+            GAMEUPDATEDATA.goOnline = function() {};
+            RunLoginPopup({ execute = function() {} }, {});
+            GAMEUPDATEDATA.goOnline = goOnline;
+        },
+
         startSigningIn = function(reconnecting) {
+            this.popupShown = false;
             this.stage = "signing";
             this.reconnecting = reconnecting;
             this.tries = 0;

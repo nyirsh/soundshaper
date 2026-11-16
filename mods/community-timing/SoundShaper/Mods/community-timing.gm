@@ -1,0 +1,807 @@
+// community-timing: times the community requests, and benchmarks the community screen.
+//
+// Every line it logs goes through COMMUNITYTIMING_Log (print, to the TTY output) with a prefix, to be read live:
+//   CTIME ...   one request: how long the game waited for the answer (network, the server, and the engine reading
+//               it into tables), how long the game's own callback took, how many items, the frame rate meanwhile
+//   CBENCH ...  the benchmark
+//
+// THE BENCHMARK. On the community screen, signed in, hold SELECT + L + R. Don't touch the screen while it runs; the
+// same buttons stop it. For each tab (Daily, Online Albums, Greatest Hits, and the More menu's tabs but Search) it
+//   cold  empties the tab's cached results and picks it, as the game does the first time
+//   next  goes to the next page, as a drag past the last levels does
+//   prev  goes back to the first page
+// and then picks each tab once more, warm, with its results still there. For each step it logs, in ms from the
+// start of the step: when the first request went out (sent) and its answer came (page1, with wait / script), when
+// the levels are on screen (shown), when every thumbnail is in (thumbs), and when everything has stopped moving and
+// no request is left (settled). A summary follows, and a toast says it's done.
+//
+// The wrapping: each Watermelon_*_Page call gets COMMUNITYTIMING_Callback and a table with the game's callback and
+// data, which that callback calls the game's callback with, so the game sees nothing different.
+
+global COMMUNITYTIMING_ID = "community-timing";
+global COMMUNITYTIMING_TOASTS = true;     // a toast for each request when the benchmark isn't running
+
+// where the log goes: print, the only one that reaches the TTY output (GameSystem.trace is empty in retail builds)
+global COMMUNITYTIMING_Log = function(s) { print(s); };
+
+// the clock: real milliseconds and frames (functions, so a test can replace them)
+global COMMUNITYTIMING_Now = function() { return GameSystem.getMSAlive(); };
+global COMMUNITYTIMING_Tick = function() { return GameSystem.getCurrentTick(); };
+
+if (!?COMMUNITYTIMING_Orig) {    // only once, should this be loaded again
+    global COMMUNITYTIMING_Orig = {
+        Index = Watermelon_Index_Page,
+        ActivityStream = Watermelon_ActivityStream_Page,
+        Albums = Watermelon_Albums_Page,
+        Album = Watermelon_Album_Page,
+        Following = Watermelon_Following_Page,
+        Followers = Watermelon_Followers_Page,
+        Queued = Watermelon_Queued_Page,
+        LevelHearts = Watermelon_LevelHearts_Page,
+        Thumbnail = Watermelon_GetLevelThumbnail
+    };
+}
+global COMMUNITYTIMING_Thumbs = { pending = 0, count = 0, failed = 0, t0 = 0, tick0 = 0, waitTotal = 0 };
+
+global COMMUNITYTIMING_Ms = function(v) {
+    if (!?v) {
+        return "-";
+    }
+    return "" + MATH_INT(v);
+};
+
+global COMMUNITYTIMING_Fps = function(ms, ticks) {
+    if (!?ms || ms <= 0) {
+        return "-";
+    }
+    return "" + MATH_INT(1000.0 * ticks / ms + 0.5);
+};
+
+global COMMUNITYTIMING_Short = function(s, n) {
+    if (!?s) {
+        return "";
+    }
+    s = "" + s;
+    if (STRINGHELPER_GetLength(s) > n) {
+        s = STRINGHELPER_GetSubString(0, n - 1, s) + "...";
+    }
+    return s;
+};
+
+global COMMUNITYTIMING_Benchmarking = function() {
+    return ?COMMUNITYBENCH && COMMUNITYBENCH.running;
+};
+
+global COMMUNITYTIMING_Start = function(cb, data, name, q) {
+    return {
+        cb = cb,
+        data = data,
+        name = name,
+        query = q,
+        t0 = COMMUNITYTIMING_Now(),
+        tick0 = COMMUNITYTIMING_Tick()
+    };
+};
+
+global COMMUNITYTIMING_Callback = function(w, results, errCode, extra) {
+    local t1 = COMMUNITYTIMING_Now();
+    local tick1 = COMMUNITYTIMING_Tick();
+    local f = w.cb;
+    if (?f) {
+        f(w.data, results, errCode, extra);
+    }
+    local t2 = COMMUNITYTIMING_Now();
+
+    local items = -1;
+    if (?results && ?results.items) {
+        items = tableCount(results.items);
+    }
+    local err = 0;
+    if (?errCode) {
+        err = errCode;
+    }
+    local line = "CTIME " + w.name + " wait=" + MATH_INT(t1 - w.t0) + " script=" + MATH_INT(t2 - t1)
+        + " items=" + items + " fps=" + COMMUNITYTIMING_Fps(t1 - w.t0, tick1 - w.tick0) + " err=" + err
+        + " q=" + COMMUNITYTIMING_Short(w.query, 90);
+    COMMUNITYTIMING_Log(line);
+    if (COMMUNITYTIMING_Benchmarking()) {
+        COMMUNITYBENCH_OnRequest(w, t1, t2, items, err);
+    } else if (COMMUNITYTIMING_TOASTS) {
+        TOAST_ShowTitled(w.name + " " + COMMUNITYTIMING_Short(w.query, 40),
+            "wait " + MATH_INT(t1 - w.t0) + " ms, script " + MATH_INT(t2 - t1) + " ms, " + items + " items, "
+                + COMMUNITYTIMING_Fps(t1 - w.t0, tick1 - w.tick0) + " fps", 4000);
+    }
+};
+
+global Watermelon_Index_Page = function(cb, data, bucket, q) {
+    return COMMUNITYTIMING_Orig.Index(COMMUNITYTIMING_Callback, COMMUNITYTIMING_Start(cb, data, "index", q), bucket, q);
+};
+global Watermelon_ActivityStream_Page = function(cb, data, bucket, user, stream, q) {
+    return COMMUNITYTIMING_Orig.ActivityStream(COMMUNITYTIMING_Callback, COMMUNITYTIMING_Start(cb, data, "activity", q), bucket, user, stream, q);
+};
+global Watermelon_Albums_Page = function(cb, data, bucket, q) {
+    return COMMUNITYTIMING_Orig.Albums(COMMUNITYTIMING_Callback, COMMUNITYTIMING_Start(cb, data, "albums", q), bucket, q);
+};
+global Watermelon_Album_Page = function(cb, data, bucket, album, q) {
+    return COMMUNITYTIMING_Orig.Album(COMMUNITYTIMING_Callback, COMMUNITYTIMING_Start(cb, data, "album", q), bucket, album, q);
+};
+global Watermelon_Following_Page = function(cb, data, bucket, user, q) {
+    return COMMUNITYTIMING_Orig.Following(COMMUNITYTIMING_Callback, COMMUNITYTIMING_Start(cb, data, "following", q), bucket, user, q);
+};
+global Watermelon_Followers_Page = function(cb, data, bucket, user, q) {
+    return COMMUNITYTIMING_Orig.Followers(COMMUNITYTIMING_Callback, COMMUNITYTIMING_Start(cb, data, "followers", q), bucket, user, q);
+};
+global Watermelon_Queued_Page = function(cb, data, bucket, q) {
+    return COMMUNITYTIMING_Orig.Queued(COMMUNITYTIMING_Callback, COMMUNITYTIMING_Start(cb, data, "queued", q), bucket, q);
+};
+global Watermelon_LevelHearts_Page = function(cb, data, bucket, user, q) {
+    return COMMUNITYTIMING_Orig.LevelHearts(COMMUNITYTIMING_Callback, COMMUNITYTIMING_Start(cb, data, "likes", q), bucket, user, q);
+};
+
+// Thumbnails: each one is logged, and a line per batch (from the first asked for to the last back, once none are
+// left on their way).
+global COMMUNITYTIMING_ThumbCallback = function(w, texture, serverMessage, extra) {
+    local now = COMMUNITYTIMING_Now();
+    local th = COMMUNITYTIMING_Thumbs;
+    th.pending -= 1;
+    if (th.pending < 0) {
+        th.pending = 0;    // one asked for before the counting started
+    }
+    th.waitTotal += now - w.t0;
+    if (!?texture) {
+        th.failed += 1;
+    }
+    local f = w.cb;
+    if (?f) {
+        f(w.data, texture, serverMessage, extra);
+    }
+    local ok = 1;
+    if (!?texture) {
+        ok = 0;
+    }
+    COMMUNITYTIMING_Log("CTIME thumb wait=" + MATH_INT(now - w.t0) + " ok=" + ok + " level=" + w.levelId);
+    if (COMMUNITYTIMING_Benchmarking()) {
+        COMMUNITYBENCH_OnThumb(now - w.t0, ok);
+    }
+    if (th.pending <= 0 && th.count > 0) {
+        th.pending = 0;
+        local ms = now - th.t0;
+        COMMUNITYTIMING_Log("CTIME thumbs count=" + th.count + " total=" + MATH_INT(ms) + " avgwait=" + MATH_INT(th.waitTotal / th.count)
+            + " failed=" + th.failed + " fps=" + COMMUNITYTIMING_Fps(ms, COMMUNITYTIMING_Tick() - th.tick0));
+        if (!COMMUNITYTIMING_Benchmarking() && COMMUNITYTIMING_TOASTS) {
+            TOAST_ShowTitled("thumbnails", th.count + " in " + MATH_INT(ms) + " ms, " + th.failed + " failed", 3000);
+        }
+        th.count = 0;
+        th.failed = 0;
+        th.waitTotal = 0;
+    }
+};
+
+global Watermelon_GetLevelThumbnail = function(cb, data, bucket, levelId, uploadId) {
+    local th = COMMUNITYTIMING_Thumbs;
+    // counted before asking: a cached thumbnail may come back inside the call
+    if (th.pending == 0) {
+        th.t0 = COMMUNITYTIMING_Now();
+        th.tick0 = COMMUNITYTIMING_Tick();
+    }
+    th.pending += 1;
+    th.count += 1;
+    local w = { cb = cb, data = data, levelId = levelId, t0 = COMMUNITYTIMING_Now() };
+    local ok = COMMUNITYTIMING_Orig.Thumbnail(COMMUNITYTIMING_ThumbCallback, w, bucket, levelId, uploadId);
+    if (!ok) {
+        th.pending -= 1;
+        th.count -= 1;
+    }
+    return ok;
+};
+
+// ============================================================================================================
+// The benchmark
+// ============================================================================================================
+
+global COMMUNITYBENCH_TIMEOUT_MS = 20000;   // a step that hasn't settled by then is logged as timed out
+global COMMUNITYBENCH_GAP_MS = 400;         // quiet time between steps
+global COMMUNITYBENCH_QUIET_TIMEOUT_MS = 8000;
+
+global COMMUNITYBENCH;
+if (!?COMMUNITYBENCH) {
+    COMMUNITYBENCH = { running = false, comboHeld = false, run = 0 };
+}
+
+global COMMUNITYBENCH_Print = function(s) {
+    COMMUNITYTIMING_Log("CBENCH " + s);
+};
+
+global COMMUNITYBENCH_Update = function(screen, msElapsed) {
+    local b = COMMUNITYBENCH;
+    local combo = Input.isKeyPressed(JOYSTICK0_SELECT) && Input.isKeyPressed(JOYSTICK0_L1) && Input.isKeyPressed(JOYSTICK0_R1);
+    if (combo && !b.comboHeld) {
+        if (b.running) {
+            COMMUNITYBENCH_Finish(screen, "stopped");
+        } else {
+            COMMUNITYBENCH_Begin(screen);
+        }
+    }
+    b.comboHeld = combo;
+    if (b.running) {
+        COMMUNITYBENCH_Tick(screen);
+        COMMUNITYBENCH_ShowProgress();
+    }
+};
+
+global COMMUNITYBENCH_Begin = function(screen) {
+    local b = COMMUNITYBENCH;
+    if (!screen.isInited()) {
+        return;
+    }
+    if (!?screen.parentProc || screen.parentProc.currentRegion != screen.region) {
+        TOAST_Show("Benchmark: open the community screen first", 3000);
+        return;
+    }
+    if (!OnlineCoordinator_IsOnline()) {
+        TOAST_Show("Benchmark: sign in first", 3000);
+        return;
+    }
+
+    // the More menu's tabs are set up when it is first opened
+    if (?screen.moreButton && ?screen.moreButton.moreWidget && ?MainMenu5_CommunityScreenMore_method_helper_populateOptionsFunction) {
+        MainMenu5_CommunityScreenMore_method_helper_populateOptionsFunction(screen.moreButton.moreWidget);
+    }
+
+    local tabs = {};
+    tabs[tableCount(tabs)] = { idx = screen.DAILY_BUTTON_INDEX, name = "daily" };
+    tabs[tableCount(tabs)] = { idx = screen.ONLINEALBUMS_BUTTON_INDEX, name = "online albums" };
+    tabs[tableCount(tabs)] = { idx = screen.HITS_BUTTON_INDEX, name = "greatest hits" };
+    for (i = screen.MORE_ONE_INDEX; i <= screen.LAST_BUTTON_INDEX; i += 1) {
+        local t = screen.tabs[i];
+        if (!?t || !?t.request) {
+            continue;
+        }
+        local name = "more " + (i - screen.MORE_ONE_INDEX + 1);
+        if (?t.indexToMimic) {
+            if (t.indexToMimic == screen.SEARCH_BUTTON_INDEX) {
+                continue;   // needs typing
+            } else if (t.indexToMimic == screen.HOME_BUTTON_INDEX) {
+                name = "recent activity";
+            } else if (t.indexToMimic == screen.FRIENDS_BUTTON_INDEX) {
+                name = "profile";
+            }
+        } else if (?t.query) {
+            name = name + " (" + COMMUNITYTIMING_Short(t.query, 40) + ")";
+        }
+        tabs[tableCount(tabs)] = { idx = i, name = name };
+    }
+
+    // the steps: cold, next, prev and a level's info popup for each tab (and for the profile, its sections), then warm for each
+    local steps = {};
+    local n = tableCount(tabs);
+    for (i = 0; i < n; i += 1) {
+        steps[tableCount(steps)] = { kind = "cold", idx = tabs[i].idx, name = tabs[i].name, tabNo = i };
+        steps[tableCount(steps)] = { kind = "next", idx = tabs[i].idx, name = tabs[i].name, tabNo = i };
+        steps[tableCount(steps)] = { kind = "prev", idx = tabs[i].idx, name = tabs[i].name, tabNo = i };
+        steps[tableCount(steps)] = { kind = "level", idx = tabs[i].idx, name = tabs[i].name, tabNo = i };
+        if (tabs[i].name == "profile") {
+            local sections = { "favouritesButton", "followersButton", "followingButton", "songsButton" };
+            for (k = 0; k < 4; k += 1) {
+                steps[tableCount(steps)] = { kind = "section", idx = tabs[i].idx, name = sections[k], tabNo = i };
+            }
+        }
+    }
+    for (i = 0; i < n; i += 1) {
+        steps[tableCount(steps)] = { kind = "warm", idx = tabs[i].idx, name = tabs[i].name, tabNo = i };
+    }
+
+    b.run += 1;
+    b.running = true;
+    b.tabs = tabs;
+    b.steps = steps;
+    b.stepIndex = -1;
+    b.step = null;
+    b.waitingQuiet = true;
+    b.quietSince = null;
+    b.quietStart = COMMUNITYTIMING_Now();
+    b.t0 = COMMUNITYTIMING_Now();
+
+    local faster = "no";
+    if (?MODCORE_IsInstalled && MODCORE_IsInstalled("faster-community")) {
+        faster = "yes (version " + MODCORE_Get("faster-community").version + ")";
+    }
+    COMMUNITYBENCH_Print("begin run=" + b.run + " tabs=" + n + " steps=" + tableCount(steps) + " faster-community=" + faster
+        + " os=" + SYSTEM_GetOSID());
+    for (i = 0; i < n; i += 1) {
+        COMMUNITYBENCH_Print("tab " + i + " = " + tabs[i].name + " (index " + tabs[i].idx + ")");
+    }
+    b.toast = null;
+    b.toastMs = null;
+    if (?TOAST_ShowLive) {
+        b.toast = TOAST_ShowLive("Benchmark", "Starting " + tableCount(steps) + " steps. Don't touch the screen. SELECT + L + R stops it.");
+    } else {
+        TOAST_ShowTitled("Benchmark", "Running " + tableCount(steps) + " steps. Don't touch the screen. SELECT + L + R stops it.", 3000);
+    }
+};
+
+// the live toast (with the toast mod's live toasts): the step it is at, x/y, how long that step has taken and the run
+global COMMUNITYBENCH_ShowProgress = function() {
+    local b = COMMUNITYBENCH;
+    if (!?b.toast) {
+        return;
+    }
+    local now = COMMUNITYTIMING_Now();
+    if (?b.toastMs && now - b.toastMs < 200) {
+        return; // five times a second
+    }
+    b.toastMs = now;
+    local total = tableCount(b.steps);
+    local at = b.stepIndex + 1;
+    if (at < 1) {
+        at = 1;
+    }
+    local what = "settling before the next step";
+    local stepMs = 0;
+    if (?b.step) {
+        what = b.step.kind + " \"" + b.step.name + "\"";
+        stepMs = now - b.step.t0;
+    } else if (?b.quietStart) {
+        stepMs = now - b.quietStart;
+    }
+    local secs = function(ms) {
+        local tenths = MATH_INT(ms / 100);
+        return (tenths / 10) + "." + (tenths % 10) + " s";
+    };
+    TOAST_SetLive(b.toast, "Benchmark " + at + "/" + total,
+        what + "\nStep " + secs(stepMs) + ", total " + secs(now - b.t0));
+};
+
+// Nothing moving and no request on its way: a step starts only then, so it doesn't measure the one before.
+global COMMUNITYBENCH_IsQuiet = function(screen) {
+    local tab = screen.getCurrentTab();
+    return !screen.curtaining && !screen.scrollAction.resetting && !(?screen.scrollAction.paused && screen.scrollAction.paused)
+        && !?screen.nextTab && tab.status != screen.WAITING_FOR_RESPONSE && COMMUNITYTIMING_Thumbs.pending == 0
+        && !?GameSystem.getProcess("Platformer_CommunityLevelInfoPopup");
+};
+
+global COMMUNITYBENCH_Tick = function(screen) {
+    local b = COMMUNITYBENCH;
+    local now = COMMUNITYTIMING_Now();
+
+    if (!OnlineCoordinator_IsOnline()) {
+        COMMUNITYBENCH_Finish(screen, "went offline");
+        return;
+    }
+
+    if (b.waitingQuiet) {
+        if (COMMUNITYBENCH_IsQuiet(screen)) {
+            if (!?b.quietSince) {
+                b.quietSince = now;
+            }
+            if (now - b.quietSince >= COMMUNITYBENCH_GAP_MS) {
+                b.waitingQuiet = false;
+                COMMUNITYBENCH_NextStep(screen);
+            }
+        } else {
+            b.quietSince = null;
+            if (now - b.quietStart > COMMUNITYBENCH_QUIET_TIMEOUT_MS) {
+                COMMUNITYBENCH_Print("note: the screen didn't settle before the next step, starting it anyway");
+                b.waitingQuiet = false;
+                COMMUNITYBENCH_NextStep(screen);
+            }
+        }
+        return;
+    }
+
+    local m = b.step;
+    if (!?m) {
+        return;
+    }
+    local tab = screen.tabs[m.idx];
+    local t = now - m.t0;
+
+    if (m.kind == "level") {
+        COMMUNITYBENCH_LevelTick(screen, m, t);
+        return;
+    }
+    // the side panel's banner (the More menu's tabs), once it's drawn from an image
+    if (!?m.banner && (m.kind == "cold" || m.kind == "warm") && screen.currentTab == m.idx) {
+        local st = screen.sidePanel.state.stateData[screen.sidePanel.state.getState()];
+        if (?st && ?st.imageUrl && (?st.customTexture || (?st.fcImage && ?st.fcImage.batch.texture))) {
+            m.banner = t;
+        }
+    }
+    if (!?m.shown && COMMUNITYBENCH_IsShown(screen, m, tab)) {
+        m.shown = t;
+    }
+    if (?m.shown && !?m.thumbs && COMMUNITYBENCH_ThumbsDone(screen, tab.results, m)) {
+        m.thumbs = t;
+    }
+    if (?m.thumbs && !?m.settled && COMMUNITYBENCH_IsQuiet(screen)) {
+        m.settled = t;
+    }
+    if (?m.settled) {
+        COMMUNITYBENCH_EndStep(screen, "ok");
+    } else if (t > COMMUNITYBENCH_TIMEOUT_MS) {
+        COMMUNITYBENCH_EndStep(screen, "timeout");
+    }
+};
+
+global COMMUNITYBENCH_NextStep = function(screen) {
+    local b = COMMUNITYBENCH;
+    b.stepIndex += 1;
+    if (b.stepIndex >= tableCount(b.steps)) {
+        COMMUNITYBENCH_Finish(screen, "done");
+        return;
+    }
+    local s = b.steps[b.stepIndex];
+    local tab = screen.tabs[s.idx];
+    local m = {
+        kind = s.kind, idx = s.idx, name = s.name, tabNo = s.tabNo,
+        t0 = COMMUNITYTIMING_Now(), tick0 = COMMUNITYTIMING_Tick(),
+        requests = 0, thumbsCount = 0, thumbsFailed = 0, thumbsWait = 0
+    };
+    s.m = m;
+    b.step = m;
+
+    if (s.kind == "level") {
+        COMMUNITYBENCH_StartLevelStep(screen, s, tab, m);
+        return;
+    }
+    if (s.kind == "section") {
+        if (screen.currentTab != s.idx) {
+            COMMUNITYBENCH_SkipStep(screen, "not on the profile");
+            return;
+        }
+        local profileState = screen.sidePanel.state.stateData[screen.sidePanel.FRIENDS_STATE_NEW];
+        local button = null;
+        if (?profileState) {
+            button = profileState[s.name];
+        }
+        if (!?button || !?button.onButtonRelease) {
+            COMMUNITYBENCH_SkipStep(screen, "no such section");
+            return;
+        }
+        m.oldPanels = tab.results.panels;
+        button.onButtonRelease(screen.sidePanel, true);
+        COMMUNITYBENCH_Print("step " + b.stepIndex + "/" + tableCount(b.steps) + " section \"" + s.name + "\" ...");
+        return;
+    }
+    if (s.kind == "cold" || s.kind == "warm") {
+        if (s.kind == "cold") {
+            COMMUNITYBENCH_EmptyTab(screen, tab);
+        }
+        screen.selectTab(s.idx, null, true);
+    } else {
+        if (screen.currentTab != s.idx) {
+            COMMUNITYBENCH_SkipStep(screen, "not on the tab");
+            return;
+        }
+        if (COMMONCOMMUNITYSTUFF_IsOverridingLevelSelector()) {
+            COMMUNITYBENCH_SkipStep(screen, "the side panel shows this tab, it has no pages");
+            return;
+        }
+        m.oldPanels = tab.results.panels;
+        if (s.kind == "next") {
+            if (tab.nextResults.numPanels <= 0) {
+                COMMUNITYBENCH_SkipStep(screen, "no next page");
+                return;
+            }
+            tab.scrollPos = -screen.levelSelector.getMaxScrollPos(s.idx) - screen.moreLevelsDragDist - 1.0;
+        } else {
+            if (!?b.steps[b.stepIndex - 1].m || b.steps[b.stepIndex - 1].m.result != "ok") {
+                COMMUNITYBENCH_SkipStep(screen, "didn't go to the next page");
+                return;
+            }
+            tab.scrollPos = screen.moreLevelsDragDist + 1.0;
+        }
+        // let go of the screen there, as a drag would
+        tab.scrollVel = 0;
+        screen.scrollAction.touchID = "communitybench";
+        screen.scrollAction.onTouchUp(PANEL_FRONT, "communitybench");
+        if (!screen.scrollAction.resetting) {
+            COMMUNITYBENCH_SkipStep(screen, "the game didn't page");
+            return;
+        }
+    }
+    COMMUNITYBENCH_Print("step " + b.stepIndex + "/" + tableCount(b.steps) + " " + s.kind + " \"" + s.name + "\" ...");
+};
+
+// A level's info popup: the first level of the tab shown, opened as touching it does. Measured until its leaderboard, your
+// like and follow status and (with faster-community) its preload are in; then closed.
+global COMMUNITYBENCH_StartLevelStep = function(screen, s, tab, m) {
+    local b = COMMUNITYBENCH;
+    if (screen.currentTab != s.idx) {
+        COMMUNITYBENCH_SkipStep(screen, "not on the tab");
+        return;
+    }
+    local panel = null;
+    local np = tableCount(tab.results.panels);
+    for (i = 0; i < np && !?panel; i += 1) {
+        local p = tab.results.panels[i];
+        if (?p && ?p.levelButton && ?p.levelVersionID) {
+            panel = p;
+        }
+    }
+    if (!?panel) {
+        COMMUNITYBENCH_SkipStep(screen, "no level on the page");
+        return;
+    }
+    panel.levelButton.onButtonRelease();
+    m.popup = GameSystem.getProcess("Platformer_CommunityLevelInfoPopup");
+    if (!?m.popup) {
+        COMMUNITYBENCH_SkipStep(screen, "the popup didn't open");
+        return;
+    }
+    COMMUNITYBENCH_Print("step " + b.stepIndex + "/" + tableCount(b.steps) + " level \"" + s.name + "\" (" + panel.levelName + ") ...");
+};
+
+// each frame of a level step: what's in, and once all of it is, the end (the popup closed)
+global COMMUNITYBENCH_LevelTick = function(screen, m, t) {
+    local popup = m.popup;
+    if (GameSystem.getProcess("Platformer_CommunityLevelInfoPopup") != popup) {
+        COMMUNITYBENCH_EndStep(screen, "closed");
+        return;
+    }
+    if (!popup.isInited()) {
+        return;
+    }
+    local d = popup.leaderboardData;
+    if (!?m.leaderboard && ?d && !d.loading && ?d.currentPage && ?d.currentPage.numResults) {
+        m.leaderboard = t;
+    }
+    if (!?m.like && ?popup.isLevelLikedTable && ?popup.isLevelLikedTable.isLevelLiked) {
+        m.like = t;
+    }
+    local f = popup.followButton;
+    if (!?m.follow && (!?f || !f.isVisible() || f.followingStatus != f.UNKNOWN_STATUSID)) {
+        m.follow = t;
+    }
+    local faster = ?FASTERCOMMUNITY_Preload;
+    if (faster && !?m.preload && FASTERCOMMUNITY_Preload.popup == popup.Process.getObjectID()
+            && FASTERCOMMUNITY_Preload.state == FASTERCOMMUNITY_PRELOAD_HERE) {
+        m.preload = t;
+    }
+    local done = ?m.leaderboard && ?m.like && ?m.follow;
+    // the preload, when faster-community preloads (it doesn't for a leaderboard with pages left: then not waited for)
+    if (done && faster && !?m.preload && t - m.leaderboard < 4000) {
+        return;
+    }
+    if (done) {
+        m.shown = m.leaderboard;
+        m.thumbs = m.leaderboard;
+        m.settled = t;
+        if (?popup.closeButton && ?popup.closeButton.onButtonRelease) {
+            popup.closeButton.onButtonRelease();
+        }
+        COMMUNITYBENCH_EndStep(screen, "ok");
+    } else if (t > COMMUNITYBENCH_TIMEOUT_MS) {
+        if (?popup.closeButton && ?popup.closeButton.onButtonRelease) {
+            popup.closeButton.onButtonRelease();
+        }
+        COMMUNITYBENCH_EndStep(screen, "timeout");
+    }
+};
+
+// Unloads and forgets the tab's pages, so it is asked for again as the first time.
+global COMMUNITYBENCH_EmptyTab = function(screen, tab) {
+    local sets = { tab.prevResults, tab.results, tab.nextResults };
+    for (k = 0; k < 3; k += 1) {
+        local r = sets[k];
+        if (!?r) {
+            continue;
+        }
+        if (?r.panels) {
+            local np = tableCount(r.panels);
+            for (i = 0; i < np; i += 1) {
+                if (?r.panels[i] && ?r.panels[i].unloadScreenshot) {
+                    r.panels[i].unloadScreenshot();
+                }
+            }
+        }
+        r.panels = {};
+        r.numPanels = 0;
+        r.status = screen.NO_REQUEST;
+        r.nextToken = null;
+        r.previousToken = null;
+    }
+    tab.status = screen.NO_REQUEST;
+    tab.page = 0;
+    tab.savedScrollPos = 0;
+    tab.selectedIndex = -1;
+};
+
+global COMMUNITYBENCH_IsShown = function(screen, m, tab) {
+    if (screen.curtaining || ?screen.nextTab || (?screen.scrollAction.paused && screen.scrollAction.paused)) {
+        return false;
+    }
+    if (m.kind == "section") {
+        return !screen.scrollAction.resetting && tab.results.panels != m.oldPanels && tab.status != screen.WAITING_FOR_RESPONSE
+            && tab.status != screen.NO_REQUEST;
+    }
+    if (m.kind == "next" || m.kind == "prev") {
+        return !screen.scrollAction.resetting && tab.results.panels != m.oldPanels;
+    }
+    if (screen.currentTab != m.idx) {
+        return false;
+    }
+    // levels, or an answer with none
+    return tab.results.numPanels > 0 || (tab.status != screen.WAITING_FOR_RESPONSE && tab.status != screen.NO_REQUEST);
+};
+
+global COMMUNITYBENCH_ThumbsDone = function(screen, results, m) {
+    local np = tableCount(results.panels);
+    local have = 0;
+    for (i = 0; i < np; i += 1) {
+        local p = results.panels[i];
+        if (!?p || !?p.requestScreenshot) {
+            continue;
+        }
+        if (p.screenshotStatus == screen.NO_REQUEST || p.screenshotStatus == screen.WAITING_FOR_RESPONSE) {
+            return false;
+        }
+        if (p.screenshotStatus == screen.RESPONSE_RECEIVED) {
+            have += 1;
+        }
+    }
+    m.thumbsHave = have;
+    m.panels = np;
+    return true;
+};
+
+global COMMUNITYBENCH_OnRequest = function(w, t1, t2, items, err) {
+    local m = COMMUNITYBENCH.step;
+    if (!?m || COMMUNITYBENCH.waitingQuiet) {
+        return;
+    }
+    m.requests += 1;
+    if (!?m.page1) {
+        m.sent = w.t0 - m.t0;
+        m.page1 = t1 - m.t0;
+        m.wait = t1 - w.t0;
+        m.script = t2 - t1;
+        m.items = items;
+        m.err = err;
+    }
+};
+
+global COMMUNITYBENCH_OnThumb = function(wait, ok) {
+    local m = COMMUNITYBENCH.step;
+    if (!?m || COMMUNITYBENCH.waitingQuiet) {
+        return;
+    }
+    m.thumbsCount += 1;
+    m.thumbsWait += wait;
+    if (!ok) {
+        m.thumbsFailed += 1;
+    }
+};
+
+global COMMUNITYBENCH_StepLine = function(m) {
+    local Ms = COMMUNITYTIMING_Ms;
+    local avgThumb = null;
+    if (m.thumbsCount > 0) {
+        avgThumb = m.thumbsWait / m.thumbsCount;
+    }
+    return m.kind + " \"" + m.name + "\" " + m.result
+        + " sent=" + Ms(m.sent) + " page1=" + Ms(m.page1) + " (wait=" + Ms(m.wait) + " script=" + Ms(m.script)
+        + " items=" + Ms(m.items) + ")"
+        + " shown=" + Ms(m.shown) + " thumbs=" + Ms(m.thumbs) + " settled=" + Ms(m.settled)
+        + " requests=" + m.requests + " thumbnails=" + m.thumbsCount + " (avg wait=" + Ms(avgThumb) + " failed=" + m.thumbsFailed + ")"
+        + COMMUNITYBENCH_Extra(m) + " fps=" + m.fps;
+};
+
+global COMMUNITYBENCH_Extra = function(m) {
+    local Ms = COMMUNITYTIMING_Ms;
+    local text = "";
+    if (?m.banner) {
+        text = text + " banner=" + Ms(m.banner);
+    }
+    if (m.kind == "level") {
+        text = text + " leaderboard=" + Ms(m.leaderboard) + " like=" + Ms(m.like) + " follow=" + Ms(m.follow)
+            + " preload=" + Ms(m.preload);
+    }
+    return text;
+};
+
+global COMMUNITYBENCH_EndStep = function(screen, result) {
+    local b = COMMUNITYBENCH;
+    local m = b.step;
+    m.result = result;
+    m.fps = COMMUNITYTIMING_Fps(COMMUNITYTIMING_Now() - m.t0, COMMUNITYTIMING_Tick() - m.tick0);
+    COMMUNITYBENCH_Print("result " + COMMUNITYBENCH_StepLine(m));
+    b.step = null;
+    b.waitingQuiet = true;
+    b.quietSince = null;
+    b.quietStart = COMMUNITYTIMING_Now();
+};
+
+global COMMUNITYBENCH_SkipStep = function(screen, why) {
+    local b = COMMUNITYBENCH;
+    local m = b.step;
+    m.result = "skipped";
+    COMMUNITYBENCH_Print("skip " + m.kind + " \"" + m.name + "\": " + why);
+    b.step = null;
+    b.waitingQuiet = true;
+    b.quietSince = null;
+    b.quietStart = COMMUNITYTIMING_Now();
+};
+
+global COMMUNITYBENCH_Finish = function(screen, why) {
+    local b = COMMUNITYBENCH;
+    if (?b.step) {
+        b.step.result = why;
+        COMMUNITYBENCH_Print("result " + COMMUNITYBENCH_StepLine(b.step));
+        b.step = null;
+    }
+    b.running = false;
+
+    // summary: per kind, the averages of the steps that finished
+    local kinds = { "cold", "next", "prev", "warm", "section", "level" };
+    local totalOk = 0;
+    local avgText = "";
+    for (k = 0; k < 6; k += 1) {
+        local count = 0;
+        local shown = 0;
+        local thumbs = 0;
+        local settled = 0;
+        local wait = 0;
+        local waits = 0;
+        local ns = tableCount(b.steps);
+        for (i = 0; i < ns; i += 1) {
+            local m = b.steps[i].m;
+            if (!?m || m.kind != kinds[k] || m.result != "ok") {
+                continue;
+            }
+            count += 1;
+            shown += m.shown;
+            thumbs += m.thumbs;
+            settled += m.settled;
+            if (?m.wait) {
+                wait += m.wait;
+                waits += 1;
+            }
+        }
+        totalOk += count;
+        if (count > 0) {
+            local avgWait = "-";
+            if (waits > 0) {
+                avgWait = "" + MATH_INT(wait / waits);
+            }
+            local line = kinds[k] + ": " + count + " steps, average shown=" + MATH_INT(shown / count)
+                + " thumbs=" + MATH_INT(thumbs / count) + " settled=" + MATH_INT(settled / count) + " page1 wait=" + avgWait;
+            COMMUNITYBENCH_Print("summary " + line);
+            avgText = avgText + kinds[k] + " " + MATH_INT(shown / count) + "/" + MATH_INT(thumbs / count) + " ms\n";
+        }
+    }
+    // the level popups' own measures, and the banners
+    local sums = { leaderboard = 0, like = 0, follow = 0, preload = 0, banner = 0 };
+    local counts = { leaderboard = 0, like = 0, follow = 0, preload = 0, banner = 0 };
+    local ns2 = tableCount(b.steps);
+    for (i = 0; i < ns2; i += 1) {
+        local m = b.steps[i].m;
+        if (!?m || (m.result != "ok" && m.result != "timeout")) {
+            continue;
+        }
+        foreach (key and v in sums) {
+            if (?m[key]) {
+                sums[key] = sums[key] + m[key];
+                counts[key] = counts[key] + 1;
+            }
+        }
+    }
+    local extra = "";
+    foreach (key and v in sums) {
+        if (counts[key] > 0) {
+            extra = extra + " " + key + "=" + MATH_INT(v / counts[key]) + " (" + counts[key] + ")";
+        }
+    }
+    if (extra != "") {
+        COMMUNITYBENCH_Print("summary averages:" + extra);
+    }
+    COMMUNITYBENCH_Print("end run=" + b.run + " " + why + " after " + MATH_INT(COMMUNITYTIMING_Now() - b.t0) + " ms, "
+        + totalOk + " steps ok");
+    if (?b.toast) {
+        TOAST_EndLive(b.toast);
+        b.toast = null;
+    }
+    TOAST_ShowTitled("Benchmark " + why, avgText + "(shown/thumbnails, average)", 8000);
+};
+
+MODCORE_SetStatus(COMMUNITYTIMING_ID, "SELECT + L + R on the community screen runs the benchmark");

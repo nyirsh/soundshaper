@@ -1,0 +1,38 @@
+# faster-community: the community screen of the PS3, PS4 and Vita TV (MainMenu5PS3). What makes it faster is in
+# SoundShaper/Mods/faster-community.gm (loaded by mod-core); these are its hooks into this screen, as
+# MainMenu5/CommunityScreen.gm.edit has them for the PS Vita's (whose slides, paging and page callbacks are its own).
+
+# Each frame of the screen: what the level info popup will ask for, for the page shown (FASTERCOMMUNITY_InfoTick), and
+# the next page's thumbnails, ahead (FASTERCOMMUNITY_NextAtlasTick).
+@@ before any-indent
+// mrw Sept 13, 2014 here is an ugly hack
+@@ insert
+FASTERCOMMUNITY_InfoTick(this); // faster-community
+FASTERCOMMUNITY_NextAtlasTick(this, msElapsed);
+@@ end
+
+# Signing in starts server-api-client's isCompatible and handshake, and the server only knows this session has
+# faster-community (fcAtlas, fcNext, fcCompletion) once the handshake is in: the tab shown when you sign in waits for it
+# (see FASTERCOMMUNITY_WaitForHandshake), and then the first page of every tab comes in one request. Not Downloads.
+@@ find any-indent
+if (this.getCurrentTab().status==this.NO_REQUEST&& (Watermelon_IsOnline()|| this.currentTab == this.DOWNLOADS_BUTTON_INDEX)) {
+@@ replace
+if (this.getCurrentTab().status==this.NO_REQUEST&& (Watermelon_IsOnline()|| this.currentTab == this.DOWNLOADS_BUTTON_INDEX)
+    && (this.currentTab == this.DOWNLOADS_BUTTON_INDEX || !FASTERCOMMUNITY_WaitForHandshake(this, msElapsed))) { // faster-community
+@@ end
+
+# The first page's answer, from a server that knows faster-community, has the next page with it (fcNext, with its own
+# thumbnail atlas): it is used as the answer to the next page's request, instead of sending that.
+@@ find any-indent
+callbackData.tab.request(null, callbackData.nextToken, callbackData.tab.nextResults, callback_levelPageRequestAndStartSaveSystem);
+@@ replace
+if (?results.fcNext) {
+    // faster-community: the server sent it along
+    local fcOuterAtlas = FASTERCOMMUNITY_PendingAtlas;
+    global FASTERCOMMUNITY_PendingAtlas = results.fcNext.fcAtlas;
+    callback_levelPageRequestAndStartSaveSystem(callbackData.tab.nextResults, results.fcNext, 0);
+    global FASTERCOMMUNITY_PendingAtlas = fcOuterAtlas;
+} else {
+    callbackData.tab.request(null, callbackData.nextToken, callbackData.tab.nextResults, callback_levelPageRequestAndStartSaveSystem);
+}
+@@ end

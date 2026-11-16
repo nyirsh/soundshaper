@@ -1,0 +1,9 @@
+# next-album-level: replaying a level from the pause menu: someone after a better score, so its win screen doesn't preload the
+# album's next level
+@@ before any-indent
+this.parent.gameProcess.userResetLevel();
+@@ insert
+if (?NEXTALBUMLEVEL_Replayed) {
+    NEXTALBUMLEVEL_Replayed(); // next-album-level
+}
+@@ end

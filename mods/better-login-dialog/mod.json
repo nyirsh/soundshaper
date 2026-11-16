@@ -1,0 +1,11 @@
+{
+  "name": "Better login dialog",
+  "id": "better-login-dialog",
+  "version": 1,
+  "author": "turecross321",
+  "description": "Makes the \"Signing in. Please wait...\" popup better: a Cancel button, so you don't have to wait for it to finish or fail, and in its place it says what it is waiting for at the moment, over a progress bar.",
+  "category": "qol",
+  "platforms": ["ps3", "psvita", "ps4", "rpcs3", "openegg"],
+  "entities": [],
+  "repositoryUrl": "https://gitlab.com/soundshaper/soundshaper"
+}
