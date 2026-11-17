@@ -22,7 +22,9 @@ if (this.getCurrentTab().status==this.NO_REQUEST&& (Watermelon_IsOnline()|| this
 @@ end
 
 # The first page's answer, from a server that knows faster-community, has the next page with it (fcNext, with its own
-# thumbnail atlas): it is used as the answer to the next page's request, instead of sending that.
+# thumbnail atlas): it is used as the answer to the next page's request, instead of sending that. Without it, the tab is
+# shown as soon as its first page is in: the game only marked it complete (which the tab's slide-in waits for) once the
+# next page was, and that request went after the first page's thumbnails, so the page showed only once they were all in.
 @@ find any-indent
 callbackData.tab.request(null, callbackData.nextToken, callbackData.tab.nextResults, callback_levelPageRequestAndStartSaveSystem);
 @@ replace
@@ -33,6 +35,7 @@ if (?results.fcNext) {
     callback_levelPageRequestAndStartSaveSystem(callbackData.tab.nextResults, results.fcNext, 0);
     global FASTERCOMMUNITY_PendingAtlas = fcOuterAtlas;
 } else {
+    callbackData.tab.complete = true; // faster-community: shown now, not once the next page is in
     callbackData.tab.request(null, callbackData.nextToken, callbackData.tab.nextResults, callback_levelPageRequestAndStartSaveSystem);
 }
 @@ end
