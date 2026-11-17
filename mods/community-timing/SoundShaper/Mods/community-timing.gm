@@ -4,13 +4,20 @@
 //   CTIME ...   one request: how long the game waited for the answer (network, the server, and the engine reading
 //               it into tables), how long the game's own callback took, how many items, the frame rate meanwhile
 //   CBENCH ...  the benchmark
+//   CSEND ...   a request as it is sent (the page requests, thumbnails and content images), to see what waits behind what
+//   CWATCH ...  the community screen's state whenever it changes, every frame: the tab shown and the one it is going to,
+//               whether it is paging (a tab switch's slide; on the PS3 screen it waits for the tab's "complete"), the tab's
+//               status, complete and number of panels, the side panel's state and the Online Albums internal state
 //
 // THE BENCHMARK. On the community screen, signed in, hold SELECT + L + R. Don't touch the screen while it runs; the
 // same buttons stop it. For each tab (Daily, Online Albums, Greatest Hits, and the More menu's tabs but Search) it
 //   cold  empties the tab's cached results and picks it, as the game does the first time
 //   next  goes to the next page, as a drag past the last levels does
 //   prev  goes back to the first page
-// and then picks each tab once more, warm, with its results still there. For each step it logs, in ms from the
+//   level opens the info popup of the page's first level
+// (Online Albums: album opens its first album instead, and goes back to the list; the profile: each of its sections)
+// and then picks each tab once more, warm, with its results still there. It runs on the PS Vita's community screen
+// (MainMenu5) and on the PS3, PS4 and Vita TV's (MainMenu5PS3). For each step it logs, in ms from the
 // start of the step: when the first request went out (sent) and its answer came (page1, with wait / script), when
 // the levels are on screen (shown), when every thumbnail is in (thumbs), and when everything has stopped moving and
 // no request is left (settled). A summary follows, and a toast says it's done.
@@ -38,7 +45,8 @@ if (!?COMMUNITYTIMING_Orig) {    // only once, should this be loaded again
         Followers = Watermelon_Followers_Page,
         Queued = Watermelon_Queued_Page,
         LevelHearts = Watermelon_LevelHearts_Page,
-        Thumbnail = Watermelon_GetLevelThumbnail
+        Thumbnail = Watermelon_GetLevelThumbnail,
+        Image = Watermelon_GetContentImage
     };
 }
 global COMMUNITYTIMING_Thumbs = { pending = 0, count = 0, failed = 0, t0 = 0, tick0 = 0, waitTotal = 0 };
@@ -73,6 +81,7 @@ global COMMUNITYTIMING_Benchmarking = function() {
 };
 
 global COMMUNITYTIMING_Start = function(cb, data, name, q) {
+    COMMUNITYTIMING_Log("CSEND " + name + " t=" + MATH_INT(COMMUNITYTIMING_Now()) + " q=" + COMMUNITYTIMING_Short(q, 90));
     return {
         cb = cb,
         data = data,
@@ -100,7 +109,7 @@ global COMMUNITYTIMING_Callback = function(w, results, errCode, extra) {
     if (?errCode) {
         err = errCode;
     }
-    local line = "CTIME " + w.name + " wait=" + MATH_INT(t1 - w.t0) + " script=" + MATH_INT(t2 - t1)
+    local line = "CTIME " + w.name + " t=" + MATH_INT(t1) + " wait=" + MATH_INT(t1 - w.t0) + " script=" + MATH_INT(t2 - t1)
         + " items=" + items + " fps=" + COMMUNITYTIMING_Fps(t1 - w.t0, tick1 - w.tick0) + " err=" + err
         + " q=" + COMMUNITYTIMING_Short(w.query, 90);
     COMMUNITYTIMING_Log(line);
@@ -136,6 +145,29 @@ global Watermelon_Queued_Page = function(cb, data, bucket, q) {
 };
 global Watermelon_LevelHearts_Page = function(cb, data, bucket, user, q) {
     return COMMUNITYTIMING_Orig.LevelHearts(COMMUNITYTIMING_Callback, COMMUNITYTIMING_Start(cb, data, "likes", q), bucket, user, q);
+};
+
+// Content images (album icons, the More menu's banners, the news image): each one is logged, and counted with the
+// thumbnails for the benchmark's step
+global COMMUNITYTIMING_ImageCallback = function(w, texture, extra) {
+    local now = COMMUNITYTIMING_Now();
+    local f = w.cb;
+    if (?f) {
+        f(w.data, texture, extra);
+    }
+    local ok = 1;
+    if (!?texture) {
+        ok = 0;
+    }
+    COMMUNITYTIMING_Log("CTIME image wait=" + MATH_INT(now - w.t0) + " ok=" + ok + " url=" + COMMUNITYTIMING_Short(w.url, 90));
+    if (COMMUNITYTIMING_Benchmarking()) {
+        COMMUNITYBENCH_OnThumb(now - w.t0, ok);
+    }
+};
+global Watermelon_GetContentImage = function(cb, data, bucket, url) {
+    local w = { cb = cb, data = data, url = url, t0 = COMMUNITYTIMING_Now() };
+    COMMUNITYTIMING_Log("CSEND image t=" + MATH_INT(w.t0) + " url=" + COMMUNITYTIMING_Short(url, 90));
+    return COMMUNITYTIMING_Orig.Image(COMMUNITYTIMING_ImageCallback, w, bucket, url);
 };
 
 // Thumbnails: each one is logged, and a line per batch (from the first asked for to the last back, once none are
@@ -187,6 +219,7 @@ global Watermelon_GetLevelThumbnail = function(cb, data, bucket, levelId, upload
     th.pending += 1;
     th.count += 1;
     local w = { cb = cb, data = data, levelId = levelId, t0 = COMMUNITYTIMING_Now() };
+    COMMUNITYTIMING_Log("CSEND thumb t=" + MATH_INT(w.t0) + " level=" + levelId);
     local ok = COMMUNITYTIMING_Orig.Thumbnail(COMMUNITYTIMING_ThumbCallback, w, bucket, levelId, uploadId);
     if (!ok) {
         th.pending -= 1;
@@ -212,7 +245,65 @@ global COMMUNITYBENCH_Print = function(s) {
     COMMUNITYTIMING_Log("CBENCH " + s);
 };
 
+// true on the PS3, PS4 and Vita TV's community screen (MainMenu5PS3), false on the PS Vita's (MainMenu5)
+global COMMUNITYBENCH_IsPS3Screen = function(screen) {
+    return GameSystem.getProcess("Platformer_MainMenu5PS3_CommunityScreen") == screen;
+};
+
+// the Online Albums side panel state (its album list and level list are internal states of it)
+global COMMUNITYBENCH_AlbumsState = function(screen) {
+    if (!?screen.sidePanel || !?screen.sidePanel.ONLINEALBUMS_STATE) {
+        return null;
+    }
+    return screen.sidePanel.state.stateData[screen.sidePanel.ONLINEALBUMS_STATE];
+};
+
+// The screen's state, as one line, and logged when it changes (CWATCH). Each part is read only when it is there.
+global COMMUNITYTIMING_WatchLast = null;
+global COMMUNITYTIMING_WatchLine = function(screen) {
+    local v = function(x) {
+        if (!?x) {
+            return "-";
+        }
+        return "" + x;
+    };
+    local line = "tab=" + v(screen.currentTab) + " next=" + v(screen.nextTab) + " paging=" + v(screen.paging)
+        + " curtaining=" + v(screen.curtaining);
+    if (?screen.tabs && ?screen.currentTab) {
+        local tab = screen.tabs[screen.currentTab];
+        if (?tab) {
+            line = line + " status=" + v(tab.status) + " complete=" + v(tab.complete);
+            if (?tab.results) {
+                line = line + " panels=" + v(tab.results.numPanels);
+            }
+        }
+    }
+    if (?screen.nextTab && ?screen.tabs && ?screen.tabs[screen.nextTab]) {
+        local nt = screen.tabs[screen.nextTab];
+        line = line + " nextStatus=" + v(nt.status) + " nextComplete=" + v(nt.complete);
+    }
+    if (?screen.sidePanel && ?screen.sidePanel.state) {
+        line = line + " sidePanel=" + v(screen.sidePanel.state.getState());
+    }
+    local albums = COMMUNITYBENCH_AlbumsState(screen);
+    if (?albums) {
+        line = line + " albumsState=" + v(albums.currentInternalStateIndex);
+    }
+    return line;
+};
+global COMMUNITYTIMING_Watch = function(screen) {
+    if (!screen.isInited()) {
+        return;
+    }
+    local line = COMMUNITYTIMING_WatchLine(screen);
+    if (line != COMMUNITYTIMING_WatchLast) {
+        global COMMUNITYTIMING_WatchLast = line;
+        COMMUNITYTIMING_Log("CWATCH t=" + MATH_INT(COMMUNITYTIMING_Now()) + " " + line);
+    }
+};
+
 global COMMUNITYBENCH_Update = function(screen, msElapsed) {
+    COMMUNITYTIMING_Watch(screen);
     local b = COMMUNITYBENCH;
     local combo = Input.isKeyPressed(JOYSTICK0_SELECT) && Input.isKeyPressed(JOYSTICK0_L1) && Input.isKeyPressed(JOYSTICK0_R1);
     if (combo && !b.comboHeld) {
@@ -244,8 +335,14 @@ global COMMUNITYBENCH_Begin = function(screen) {
     }
 
     // the More menu's tabs are set up when it is first opened
-    if (?screen.moreButton && ?screen.moreButton.moreWidget && ?MainMenu5_CommunityScreenMore_method_helper_populateOptionsFunction) {
-        MainMenu5_CommunityScreenMore_method_helper_populateOptionsFunction(screen.moreButton.moreWidget);
+    if (?screen.moreButton && ?screen.moreButton.moreWidget) {
+        if (COMMUNITYBENCH_IsPS3Screen(screen)) {
+            if (?MainMenu5_CommunityScreenMore_method_helper_populateOptionsFunction_PS3) {
+                MainMenu5_CommunityScreenMore_method_helper_populateOptionsFunction_PS3(screen.moreButton.moreWidget);
+            }
+        } else if (?MainMenu5_CommunityScreenMore_method_helper_populateOptionsFunction) {
+            MainMenu5_CommunityScreenMore_method_helper_populateOptionsFunction(screen.moreButton.moreWidget);
+        }
     }
 
     local tabs = {};
@@ -279,7 +376,11 @@ global COMMUNITYBENCH_Begin = function(screen) {
         steps[tableCount(steps)] = { kind = "cold", idx = tabs[i].idx, name = tabs[i].name, tabNo = i };
         steps[tableCount(steps)] = { kind = "next", idx = tabs[i].idx, name = tabs[i].name, tabNo = i };
         steps[tableCount(steps)] = { kind = "prev", idx = tabs[i].idx, name = tabs[i].name, tabNo = i };
-        steps[tableCount(steps)] = { kind = "level", idx = tabs[i].idx, name = tabs[i].name, tabNo = i };
+        if (tabs[i].idx == screen.ONLINEALBUMS_BUTTON_INDEX) {
+            steps[tableCount(steps)] = { kind = "album", idx = tabs[i].idx, name = tabs[i].name, tabNo = i };
+        } else {
+            steps[tableCount(steps)] = { kind = "level", idx = tabs[i].idx, name = tabs[i].name, tabNo = i };
+        }
         if (tabs[i].name == "profile") {
             local sections = { "favouritesButton", "followersButton", "followingButton", "songsButton" };
             for (k = 0; k < 4; k += 1) {
@@ -306,8 +407,12 @@ global COMMUNITYBENCH_Begin = function(screen) {
     if (?MODCORE_IsInstalled && MODCORE_IsInstalled("faster-community")) {
         faster = "yes (version " + MODCORE_Get("faster-community").version + ")";
     }
+    local screenName = "MainMenu5";
+    if (COMMUNITYBENCH_IsPS3Screen(screen)) {
+        screenName = "MainMenu5PS3";
+    }
     COMMUNITYBENCH_Print("begin run=" + b.run + " tabs=" + n + " steps=" + tableCount(steps) + " faster-community=" + faster
-        + " os=" + SYSTEM_GetOSID());
+        + " os=" + SYSTEM_GetOSID() + " screen=" + screenName);
     for (i = 0; i < n; i += 1) {
         COMMUNITYBENCH_Print("tab " + i + " = " + tabs[i].name + " (index " + tabs[i].idx + ")");
     }
@@ -444,6 +549,10 @@ global COMMUNITYBENCH_NextStep = function(screen) {
         COMMUNITYBENCH_StartLevelStep(screen, s, tab, m);
         return;
     }
+    if (s.kind == "album") {
+        COMMUNITYBENCH_StartAlbumStep(screen, s, tab, m);
+        return;
+    }
     if (s.kind == "section") {
         if (screen.currentTab != s.idx) {
             COMMUNITYBENCH_SkipStep(screen, "not on the profile");
@@ -501,6 +610,27 @@ global COMMUNITYBENCH_NextStep = function(screen) {
         }
     }
     COMMUNITYBENCH_Print("step " + b.stepIndex + "/" + tableCount(b.steps) + " " + s.kind + " \"" + s.name + "\" ...");
+};
+
+// An album: the first one of the Online Albums list, entered as picking it does. Measured as a tab is: until its levels
+// are shown, their thumbnails are in and nothing is moving; then back to the album list (EndStep).
+global COMMUNITYBENCH_StartAlbumStep = function(screen, s, tab, m) {
+    local b = COMMUNITYBENCH;
+    local albums = COMMUNITYBENCH_AlbumsState(screen);
+    if (screen.currentTab != s.idx || !?albums || albums.currentInternalStateIndex != albums.ALBUMLIST_INTERNALSTATEID) {
+        COMMUNITYBENCH_SkipStep(screen, "not on the album list");
+        return;
+    }
+    local list = albums.internalStates[albums.ALBUMLIST_INTERNALSTATEID];
+    if (tab.results.numPanels <= 0 || !?tab.results.panels[0] || !?tab.results.panels[0].albumID) {
+        COMMUNITYBENCH_SkipStep(screen, "no album in the list");
+        return;
+    }
+    m.albums = albums;
+    m.oldPanels = tab.results.panels;
+    list.currentSelection = 0;
+    list.enterCurrentAlbum();
+    COMMUNITYBENCH_Print("step " + b.stepIndex + "/" + tableCount(b.steps) + " album \"" + tab.results.panels[0].displayName + "\" ...");
 };
 
 // A level's info popup: the first level of the tab shown, opened as touching it does. Measured until its leaderboard, your
@@ -611,7 +741,7 @@ global COMMUNITYBENCH_IsShown = function(screen, m, tab) {
     if (screen.curtaining || ?screen.nextTab || (?screen.scrollAction.paused && screen.scrollAction.paused)) {
         return false;
     }
-    if (m.kind == "section") {
+    if (m.kind == "section" || m.kind == "album") {
         return !screen.scrollAction.resetting && tab.results.panels != m.oldPanels && tab.status != screen.WAITING_FOR_RESPONSE
             && tab.status != screen.NO_REQUEST;
     }
@@ -704,6 +834,9 @@ global COMMUNITYBENCH_EndStep = function(screen, result) {
     local b = COMMUNITYBENCH;
     local m = b.step;
     m.result = result;
+    if (m.kind == "album" && ?m.albums && m.albums.currentInternalStateIndex == m.albums.LEVELLIST_INTERNALSTATEID) {
+        m.albums.transitionToAlbumListState(false); // back to the album list, for the steps after
+    }
     m.fps = COMMUNITYTIMING_Fps(COMMUNITYTIMING_Now() - m.t0, COMMUNITYTIMING_Tick() - m.tick0);
     COMMUNITYBENCH_Print("result " + COMMUNITYBENCH_StepLine(m));
     b.step = null;
@@ -733,10 +866,10 @@ global COMMUNITYBENCH_Finish = function(screen, why) {
     b.running = false;
 
     // summary: per kind, the averages of the steps that finished
-    local kinds = { "cold", "next", "prev", "warm", "section", "level" };
+    local kinds = { "cold", "next", "prev", "warm", "section", "album", "level" };
     local totalOk = 0;
     local avgText = "";
-    for (k = 0; k < 6; k += 1) {
+    for (k = 0; k < 7; k += 1) {
         local count = 0;
         local shown = 0;
         local thumbs = 0;

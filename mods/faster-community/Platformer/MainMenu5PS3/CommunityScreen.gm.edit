@@ -39,3 +39,26 @@ if (?results.fcNext) {
     callbackData.tab.request(null, callbackData.nextToken, callbackData.tab.nextResults, callback_levelPageRequestAndStartSaveSystem);
 }
 @@ end
+
+# A tab switch and a page change slide the levels (and the side panel) off and back on, each at a rate of 1/100 to within
+# 0.001: ~0.7 s each way, 1.4 s a switch. At 1/40, ~0.28 s each way.
+@@ find any-indent
+this.parent.levelsOffsetXPerc += (this.exitSide - this.parent.levelsOffsetXPerc) * MATHUTIL_CalculateExponentialDecayReversed(1.0/100.0,msElapsed);
+@@ replace
+this.parent.levelsOffsetXPerc += (this.exitSide - this.parent.levelsOffsetXPerc) * MATHUTIL_CalculateExponentialDecayReversed(1.0/40.0,msElapsed); // faster-community: was 1/100
+@@ end
+@@ find any-indent
+this.parent.levelsOffsetXPerc += (0 - this.parent.levelsOffsetXPerc) * MATHUTIL_CalculateExponentialDecayReversed(1.0/100.0,msElapsed);
+@@ replace
+this.parent.levelsOffsetXPerc += (0 - this.parent.levelsOffsetXPerc) * MATHUTIL_CalculateExponentialDecayReversed(1.0/40.0,msElapsed); // faster-community: was 1/100
+@@ end
+@@ find any-indent
+this.parent.sidePanelOffsetXPerc += (this.exitSide - this.parent.sidePanelOffsetXPerc) * MATHUTIL_CalculateExponentialDecayReversed(1.0/100.0,msElapsed);
+@@ replace
+this.parent.sidePanelOffsetXPerc += (this.exitSide - this.parent.sidePanelOffsetXPerc) * MATHUTIL_CalculateExponentialDecayReversed(1.0/40.0,msElapsed); // faster-community: was 1/100
+@@ end
+@@ find any-indent
+this.parent.sidePanelOffsetXPerc += (0 - this.parent.sidePanelOffsetXPerc) * MATHUTIL_CalculateExponentialDecayReversed(1.0/100.0,msElapsed);
+@@ replace
+this.parent.sidePanelOffsetXPerc += (0 - this.parent.sidePanelOffsetXPerc) * MATHUTIL_CalculateExponentialDecayReversed(1.0/40.0,msElapsed); // faster-community: was 1/100
+@@ end

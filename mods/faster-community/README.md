@@ -45,6 +45,7 @@ Most of this needs a server that knows the mod: [soundshapesserver](https://gitl
 - **The level, before Play:** a level whose popup has nothing else to load is downloaded while you look at it. It isn't preloaded for a leaderboard that still has pages to load, so paging through one isn't held up. Play's like status comes from the popup, so it needs no request either.
 - **The like button:** it answers at once, and changes back if the server says no.
 - **Unused requests:** featured levels, which the game doesn't use, are no longer asked for.
+- **Online Albums, the first time after signing in:** it goes straight to the album list, instead of showing it and then switching the tab to it again (on the PS3 screen, a second slide off and on).
 
 **Quicker on screen:**
 - The slides and the More menu move by time rather than by frame, and quicker.
@@ -54,7 +55,7 @@ Most of this needs a server that knows the mod: [soundshapesserver](https://gitl
 
 ## Requirements
 
-- **PS Vita, PS3, PS4, Vita TV or RPCS3.** The benchmark above is from a PS Vita. The PS3, PS4 and Vita TV have their own community screen, which gets the same requests saved, but not the PS Vita's changes to how its slides, paging and panels draw.
+- **PS Vita, PS3, PS4, Vita TV, RPCS3 or OpenEgg.** The benchmark above is from a PS Vita. The PS3, PS4 and Vita TV have their own community screen, which gets the same requests saved and quicker tab and page slides, but not the PS Vita's changes to how its paging and panels draw.
 - **Server API Client.** It's listed as a dependency.
 - **A server that supports it,** for the request savings. On the Vita, the gain without one is much smaller.
 

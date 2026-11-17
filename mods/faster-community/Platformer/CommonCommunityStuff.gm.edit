@@ -52,3 +52,22 @@ if (!?panel.parent || !?panel.parent.parent || panel.screenshotStatus != panel.p
     dd.loadingAnim.drawAndUpdate(0,0,0,drawList);
 }
 @@ end
+
+# The Online Albums side panel is set up in its offline state when the community screen is made before signing in. The
+# first visit to it after signing in then found the player online and started a second tab switch into its album list
+# (transitionToAlbumListState): on the PS3 screen, where a tab switch slides off and back on, ~0.7 s each, the albums
+# were shown, slid away and slid back, 2.8 s in all. In the middle of a tab switch (the PS3 screen's paging) it goes
+# straight to the album list instead, which the switch then waits for and shows.
+@@ find any-indent
+if(OnlineCoordinator_IsOnline()){
+    this.transitionToAlbumListState();
+}
+@@ replace
+if(OnlineCoordinator_IsOnline()){
+    if (?this.commProc.paging && this.commProc.paging) {
+        this.setupInternalState(this.ALBUMLIST_INTERNALSTATEID); // faster-community: was a second tab switch
+    } else {
+        this.transitionToAlbumListState();
+    }
+}
+@@ end

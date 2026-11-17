@@ -1,11 +1,12 @@
 {
   "name": "Community timing",
   "id": "community-timing",
-  "version": 1,
+  "version": 2,
+  "changelog": "Runs on the PS3, PS4, Vita TV, RPCS3 and OpenEgg too. The benchmark opens an album, and logs album icons and banners.",
   "author": "turecross321",
-  "description": "Debug: logs (print, to the TTY output) how long each community request takes, and benchmarks the community screen: hold SELECT + L + R on it to go through every tab (cold, next page, previous page, warm) and log when the levels, thumbnails and everything else were in.",
+  "description": "Debug: logs (print, to the TTY output) how long each community request takes, and benchmarks the community screen: hold SELECT + L + R on it to go through every tab (cold, next page, previous page, a level's popup, an album, warm) and log when the levels, thumbnails and everything else were in.",
   "category": "debug",
-  "platforms": ["psvita"],
+  "platforms": ["ps3", "psvita", "ps4", "rpcs3", "openegg"],
   "entities": [],
   "dependencies": ["mod-core", "toast"],
   "repositoryUrl": "https://gitlab.com/soundshaper/soundshaper"
