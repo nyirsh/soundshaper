@@ -1,7 +1,7 @@
 {
   "name": "Mods list",
   "id": "mods-list",
-  "version": 5,
+  "version": 6,
   "author": "turecross321",
   "description": "Adds Mods to the settings menu: the list of installed mods, and the settings that other mods offer.",
   "category": "qol",
