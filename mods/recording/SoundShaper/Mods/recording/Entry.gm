@@ -12,7 +12,7 @@
 // music (most things move to it), much of it is random, and the physics goes by each frame's time. What a replay needs
 // to set the level up as it was is where the music was when the run started (a replay's "music"), and the sync events.
 //
-// Loaded by mod-core (SoundShaper/Mods/<id>.gm), once the game is set up.
+// Loaded by mod-core (SoundShaper/Mods/<id>/Entry.gm), once the game is set up.
 
 // ---------------------------------------------------------------------------------------------------------------------
 // The format

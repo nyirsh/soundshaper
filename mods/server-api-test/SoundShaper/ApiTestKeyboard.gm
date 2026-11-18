@@ -1,4 +1,4 @@
-// A process of server-api-test's (see SoundShaper/Mods/server-api-test.gm), in a script of its own at the path its name gives
+// A process of server-api-test's (see SoundShaper/Mods/server-api-test/Entry.gm), in a script of its own at the path its name gives
 // ("_" for "/"), as the engine finds processes by it.
 
 global SoundShaper_ApiTestKeyboard = function(p) {

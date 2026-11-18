@@ -1,5 +1,5 @@
 # next-album-level: a Next button, when the level is in an album and the album has a next level to play (see
-# SoundShaper/Mods/next-album-level.gm). Ok, Retry and Next are then a third of the popup each, as Ok and Retry were a half.
+# SoundShaper/Mods/next-album-level/Entry.gm). Ok, Retry and Next are then a third of the popup each, as Ok and Retry were a half.
 
 @@ after any-indent
 this.retryButton.disableAndHide();

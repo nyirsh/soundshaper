@@ -1,7 +1,7 @@
 // SoundShaper mod core (the mod-core mod).
 //
 // Reads the mods.json SoundShaper adds to the game's data, once, and answers questions about it; loads each installed
-// mod's own script, SoundShaper/Mods/<its id>.gm, when the game starts; and keeps a status each mod can set, which the
+// mod's own script, SoundShaper/Mods/<its id>/Entry.gm, when the game starts; and keeps a status each mod can set, which the
 // Mods list shows. See this mod's README.md.
 
 global MODCORE;
@@ -166,7 +166,7 @@ global MODCORE_LoadScripts = function() {
     for (i = 0; i < n; i += 1) {
         local m = mods[i];
         if (?m.id) {
-            local script = "SoundShaper/Mods/" + m.id + ".gm";
+            local script = "SoundShaper/Mods/" + m.id + "/Entry.gm";
             if (FILE_IsExists(script, FILEHELPER_AREA_GAMEDATA)) {
                 MODCORE_Log("mod-core", "loading " + script);
                 GameMonkeyScript.loadScript(script);

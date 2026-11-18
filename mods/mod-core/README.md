@@ -10,12 +10,12 @@ A mod that uses it lists it in its `mod.json`:
 
 ## A mod's own script
 
-If a mod has a file at `SoundShaper/Mods/<its id>.gm`, it is loaded once the game is set up (right after `InitGame()`), if that mod is installed. Scripts load in the order the mods were applied, so a mod's script loads after the scripts of the mods it depends on.
+If a mod has a file at `SoundShaper/Mods/<its id>/Entry.gm`, it is loaded once the game is set up (right after `InitGame()`), if that mod is installed. Scripts load in the order the mods were applied, so a mod's script loads after the scripts of the mods it depends on.
 
 ```
 mods/my-mod/
   mod.json
-  SoundShaper/Mods/my-mod.gm
+  SoundShaper/Mods/my-mod/Entry.gm
 ```
 
 Because these scripts are new files rather than edits, any number of mods can have one without conflicting.

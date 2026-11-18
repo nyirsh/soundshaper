@@ -102,7 +102,7 @@ FASTERCOMMUNITY_InfoTick(this); // faster-community
 FASTERCOMMUNITY_NextAtlasTick(this, msElapsed);
 @@ end
 
-# The helpers are in SoundShaper/Mods/faster-community.gm, which mod-core loads when the game starts (on every platform).
+# The helpers are in SoundShaper/Mods/faster-community/Entry.gm, which mod-core loads when the game starts (on every platform).
 
 # The next page, fetched after you go to a page: keep it without sliding the page you are on off and on again. Other
 # callers (the level info popups reloading the page shown) still slide. Its thumbnails are NOT fetched ahead: the
