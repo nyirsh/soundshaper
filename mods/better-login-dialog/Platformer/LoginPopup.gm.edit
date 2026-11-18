@@ -115,6 +115,16 @@ if (?parent.errorTable.signInCancelled) {
 },
 @@ end
 
+# A Retry button on every "Sign In Failed" dialog the player can try again from. The game offers it only for the errors it
+# counts as retryable (GetNetworkErrorShouldRetry: no connection, PSN/server unreachable, timeouts...), so a failure it doesn't
+# list (unknown, PSN sign in cancelled, network not enabled...) left only "Ok". Retry does what the game's own does: signs in
+# again with the same popup. Not for the errors a retry can't fix (age or chat restrictions on the account).
+@@ find any-indent
+if (GetNetworkErrorShouldRetry(this.lastError)) {
+@@ replace
+if (BETTERLOGINDIALOG_CanRetry(this.lastError)) { // better-login-dialog: was GetNetworkErrorShouldRetry(this.lastError)
+@@ end
+
 @@ before
 global RunLoginPopup = function(onSuccessfulLoginTable, onErrorTable) {
 @@ insert
@@ -163,6 +173,14 @@ global BETTERLOGINDIALOG_Step = function() {
 global BETTERLOGINDIALOG_Progress = function(step, msInStep) {
     local st = BETTERLOGINDIALOG_STEPS[step];
     return st.lo + (st.hi - st.lo) * (1.0 - MATH_EXP(-MATH_REAL(msInStep) / st.ms));
+};
+
+// better-login-dialog: whether the "Sign In Failed" dialog for this error gets a Retry button: all but the restrictions on the account
+global BETTERLOGINDIALOG_CanRetry = function(error) {
+    if (GetNetworkErrorShouldRetry(error)) {
+        return true;
+    }
+    return error != EError_CONTENT_PROHIBITED && error != EError_CHAT_AND_UGC_PROHIBITED;
 };
 
 // better-login-dialog: what signing in waits for now (null: nothing to say)
