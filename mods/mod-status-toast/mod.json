@@ -1,7 +1,7 @@
 {
   "name": "Mod status toast",
   "id": "mod-status-toast",
-  "version": 4,
+  "version": 5,
   "author": "turecross321",
   "description": "Shows information about your installed mods on launch.",
   "category": "qol",
@@ -9,6 +9,6 @@
   "entities": [],
   "dependencies": ["mod-core", "toast"],
   "screenshots": ["screenshots/1.png"],
-  "changelog": "Added screenshot",
+  "changelog": "Its script moved into a folder of its own, SoundShaper/Mods/mod-status-toast/Entry.gm.",
   "repositoryUrl": "https://gitlab.com/soundshaper/soundshaper"
 }

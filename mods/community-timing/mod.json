@@ -1,8 +1,8 @@
 {
   "name": "Community timing",
   "id": "community-timing",
-  "version": 2,
-  "changelog": "Runs on the PS3, PS4, Vita TV, RPCS3 and OpenEgg too. The benchmark opens an album, and logs album icons and banners.",
+  "version": 3,
+  "changelog": "Its script moved into a folder of its own, SoundShaper/Mods/community-timing/Entry.gm.",
   "author": "turecross321",
   "description": "Debug: logs (print, to the TTY output) how long each community request takes, and benchmarks the community screen: hold SELECT + L + R on it to go through every tab (cold, next page, previous page, a level's popup, an album, warm) and log when the levels, thumbnails and everything else were in.",
   "category": "debug",

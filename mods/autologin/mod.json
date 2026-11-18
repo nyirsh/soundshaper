@@ -1,13 +1,13 @@
 {
   "name": "Auto login",
   "id": "autologin",
-  "version": 5,
+  "version": 6,
   "author": "turecross321",
   "description": "Automatic login when launching game and when logged out of server. Going to the community screen while it signs in shows the sign-in popup.",
   "category": "online",
   "platforms": ["ps3", "psvita", "ps4", "rpcs3", "openegg"],
   "entities": [],
   "dependencies": ["mod-core", "toast"],
-  "changelog": "Going to the community screen while it signs in shows the sign-in popup for it, instead of an offline screen.",
+  "changelog": "Its script moved into a folder of its own, SoundShaper/Mods/autologin/Entry.gm.",
   "repositoryUrl": "https://gitlab.com/soundshaper/soundshaper"
 }

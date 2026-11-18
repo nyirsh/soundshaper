@@ -1,12 +1,12 @@
 {
   "name": "Mod core",
   "id": "mod-core",
-  "version": 3,
+  "version": 4,
   "author": "turecross321",
   "description": "Gives other mods APIs to list installed mods, set a status shown in the Mods list and load their own scripts at startup.",
   "category": "library",
   "platforms": ["ps3", "psvita", "ps4", "rpcs3", "openegg"],
   "entities": [],
-  "changelog": "Mods' statuses are logged where RPCS3's TTY.log shows them, and a status that isn't text no longer stops the script. New for mods: MODCORE_Log(id, text).",
+  "changelog": "A mod's script is loaded from SoundShaper/Mods/<its id>/Entry.gm, a folder of its own, instead of SoundShaper/Mods/<its id>.gm.",
   "repositoryUrl": "https://gitlab.com/soundshaper/soundshaper"
 }

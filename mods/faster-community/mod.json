@@ -1,8 +1,8 @@
 {
   "name": "Faster community",
   "id": "faster-community",
-  "version": 4,
-  "changelog": "Never falls back to a request per thumbnail or per level info right after signing in, every tab's first page in one request after signing in away from the community screen, no requests for missing thumbnails, and the level card reopened after a level shows its thumbnail again",
+  "version": 5,
+  "changelog": "Its script moved into a folder of its own, SoundShaper/Mods/faster-community/Entry.gm.",
   "author": "turecross321",
   "description": "Makes the community pages load faster: a tab's levels and thumbnails show as soon as its first page arrives, paging is instant, the slides are quicker, and no request is sent twice. On a server that knows it (soundshapesserver, told by server-api-client), a page's thumbnails come as one image, the next page comes with the first, and albums come with their completion.",
   "category": "qol",

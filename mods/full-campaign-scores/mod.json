@@ -1,13 +1,13 @@
 {
   "name": "Full campaign scores",
   "id": "full-campaign-scores",
-  "version": 5,
+  "version": 6,
   "author": "turecross321",
   "description": "Campaign levels send the server the same score data as community levels: deaths, completion, play time and gold.",
   "category": "online",
   "platforms": ["ps3", "psvita", "ps4", "rpcs3", "openegg"],
   "entities": [],
   "dependencies": ["mod-core"],
-  "changelog": "Fixes campaign scores not being uploaded: their records were posted to a level id the server could not find.",
+  "changelog": "Its script moved into a folder of its own, SoundShaper/Mods/full-campaign-scores/Entry.gm.",
   "repositoryUrl": "https://gitlab.com/soundshaper/soundshaper"
 }
