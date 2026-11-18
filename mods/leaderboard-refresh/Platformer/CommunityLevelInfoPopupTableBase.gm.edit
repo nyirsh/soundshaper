@@ -1,4 +1,4 @@
-# leaderboard-refresh: a Refresh button (triangle, or touch it) between the leaderboard's Prev and Next buttons, which
+# leaderboard-refresh: a Refresh button (triangle, or touch it) after the leaderboard's Prev and Next buttons, which
 # become three columns. It loads the first page and your entry again, as the popup does when it opens, and is greyed out
 # while the leaderboard loads or offline.
 
@@ -12,7 +12,7 @@ this.pageLeftButton = this.addButton(this.PANEL_HALF_WIDTH + this.RIGHT_PANEL_HA
 @@ find any-indent
 this.pageRightButton = this.addButton(this.PANEL_HALF_WIDTH + 3.0 * this.RIGHT_PANEL_HALF_WIDTH / 4.0, this.BUTTON_HEIGHT / 2.0, this.RIGHT_PANEL_HALF_WIDTH / 2.0, this.BUTTON_HEIGHT, JOYSTICK0_R1, _("Next"));
 @@ replace
-this.pageRightButton = this.addButton(this.PANEL_HALF_WIDTH + 5.0 * this.RIGHT_PANEL_HALF_WIDTH / 6.0, this.BUTTON_HEIGHT / 2.0, this.RIGHT_PANEL_HALF_WIDTH / 3.0, this.BUTTON_HEIGHT, JOYSTICK0_R1, _("Next")); // leaderboard-refresh: was half the panel
+this.pageRightButton = this.addButton(this.PANEL_HALF_WIDTH + this.RIGHT_PANEL_HALF_WIDTH / 2.0, this.BUTTON_HEIGHT / 2.0, this.RIGHT_PANEL_HALF_WIDTH / 3.0, this.BUTTON_HEIGHT, JOYSTICK0_R1, _("Next")); // leaderboard-refresh: was half the panel
 @@ end
 
 # the lines between the three (or as many as another mod puts there, saying so in leaderboardColumns), where there was
@@ -46,11 +46,11 @@ for (refreshDivider = 0; refreshDivider < refreshColumns - 1; refreshDivider += 
 }
 @@ end
 
-# the Refresh button, in the middle, drawn as Prev and Next are
+# the Refresh button, at the end, drawn as Prev and Next are
 @@ before any-indent
 this.setupButtonsAfterInit();
 @@ insert
-this.refreshButton = this.addButton(this.PANEL_HALF_WIDTH + this.RIGHT_PANEL_HALF_WIDTH / 2.0, this.BUTTON_HEIGHT / 2.0, this.RIGHT_PANEL_HALF_WIDTH / 3.0, this.BUTTON_HEIGHT, JOYSTICK0_TRIANGLE, _("Refresh"));
+this.refreshButton = this.addButton(this.PANEL_HALF_WIDTH + 5.0 * this.RIGHT_PANEL_HALF_WIDTH / 6.0, this.BUTTON_HEIGHT / 2.0, this.RIGHT_PANEL_HALF_WIDTH / 3.0, this.BUTTON_HEIGHT, JOYSTICK0_TRIANGLE, _("Refresh"));
 this.refreshButton.onButtonRelease = function() {
     local d = this.parent.leaderboardData;
     if (this.isDisabled() || !OnlineCoordinator_IsOnline() || !OnlineCoordinator_HasChatPermissions() || d.loading || !?d.url) {
@@ -75,15 +75,15 @@ this.refreshButton.drawLabel = function(drawList) {
 };
 @@ end
 
-# Refresh between Prev and Next for the d-pad and stick too (the popup moves between buttons by these, set up just now)
+# Refresh after Next for the d-pad and stick too (the popup moves between buttons by these, set up just now)
 @@ after any-indent
 this.setupButtonsAfterInit();
 @@ insert
 if (?this.refreshButton && ?this.pageLeftButton && ?this.pageRightButton) { // leaderboard-refresh
-    this.pageLeftButton.right = this.refreshButton;
-    this.refreshButton.left = this.pageLeftButton;
-    this.refreshButton.right = this.pageRightButton;
-    this.pageRightButton.left = this.refreshButton;
+    this.pageLeftButton.right = this.pageRightButton;
+    this.pageRightButton.left = this.pageLeftButton;
+    this.pageRightButton.right = this.refreshButton;
+    this.refreshButton.left = this.pageRightButton;
     this.refreshButton.up = this.pageRightButton.up;
     this.refreshButton.down = this.pageRightButton.down;
 }
