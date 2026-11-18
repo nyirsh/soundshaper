@@ -4,7 +4,18 @@
 this.winState.call("postDraw",drawList,this);
 @@ insert
 // Speedrun timer (speedrunner-original mod)
-if (?this.player && !this.player.isWizard() && !this.isLoadingLevel()) {
+// while a replay (Replays) plays, its own time (the game's play timer goes on while the replay is paused), unless its
+// panel is up: that has the time, where the timer would be
+local speedrunMs = GameSystem.getMSSincePlayStart();
+local speedrunShow = true;
+if (?REPLAYS_GetTime) {
+    local replayMs = REPLAYS_GetTime();
+    if (?replayMs) {
+        speedrunMs = replayMs;
+        speedrunShow = !(?REPLAYS_IsPanelShown && REPLAYS_IsPanelShown());
+    }
+}
+if (speedrunShow && ?this.player && !this.player.isWizard() && !this.isLoadingLevel()) {
     drawList.pushMatrix();
     drawList.pushAttributes();
     drawList.setAttrDepthTest(false);
@@ -12,7 +23,7 @@ if (?this.player && !this.player.isWizard() && !this.isLoadingLevel()) {
     drawList.translate(Video.getAspectRatio() / 2.0 - 0.03, 0.5 - 0.07, 0);
     FONTHELPER_SetHeavyLargeFont(drawList);
     drawList.setColour(1, 1, 1, 0.85);
-    drawList.print(0, 0, 0, STRINGHELPER_MakeTimeTable(GameSystem.getMSSincePlayStart()), 0.045, TEXTALIGN_RIGHT);
+    drawList.print(0, 0, 0, STRINGHELPER_MakeTimeTable(speedrunMs), 0.045, TEXTALIGN_RIGHT);
     drawList.popAttributes();
     drawList.popMatrix();
 }
