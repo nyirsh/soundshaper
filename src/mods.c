@@ -758,9 +758,9 @@ static int apply_mod(const mod_info *m, const char *folder, overlay *o, const ps
         for (int i = 0; i < l.count; i++) {
             const char *relative = l.paths[i];
             int is_edit = ends_with(relative, ".edit");
-            /* mod.json, a README at the top, and its screenshots are about the mod: not game files */
+            /* mod.json, a README at the top, its screenshots and its tests/ folder are about the mod: not game files */
             if (is_edit != pass || strcmp(relative, MODS_INFO_NAME) == 0 || strcasecmp(relative, MODS_README_NAME) == 0 ||
-                is_screenshot(m, relative))
+                is_screenshot(m, relative) || strncmp(relative, "tests/", 6) == 0)
                 continue;
 
             char target[1024], key[1024], full[1024];
