@@ -8,5 +8,6 @@
   "platforms": ["ps3", "psvita", "ps4", "rpcs3", "openegg"],
   "entities": [],
   "dependencies": ["mod-core"],
+  "exclude": ["tests"],
   "repositoryUrl": "https://gitlab.com/soundshaper/soundshaper"
 }

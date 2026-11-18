@@ -1,6 +1,6 @@
 # Testing the recording mod
 
-`test-mod/Main.gm` is a mod of its own (not part of this one: the host leaves `tests/` out of a mod's files). It plays Hills n' Spills for five seconds, wins, and checks what the recording mod made: the run listener, the key, the time, the reader's samples and flags, going back, a snapshot of the run so far, and saving the run, listing it, loading it again and deleting it. It prints `RTEST: ok: ...` and `RTEST: FAIL: ...` lines, ending with `RTEST: done: N failed`.
+`test-mod/Main.gm` is a mod of its own (not part of this one: `tests` is in this mod's `exclude`). It plays Hills n' Spills for five seconds, wins, and checks what the recording mod made: the run listener, the key, the time, the reader's samples and flags, going back, a snapshot of the run so far, and saving the run, listing it, loading it again and deleting it. It prints `RTEST: ok: ...` and `RTEST: FAIL: ...` lines, ending with `RTEST: done: N failed`.
 
 It runs in headless OpenEgg, with no player and no screen. See `../../replays/tests/README.md` for how to build and run it (use this folder's `test-mod` instead of replays').
 

@@ -2,7 +2,7 @@
 
 Only a smoke test, in headless OpenEgg (no screen or player): it shows that the scripts load without syntax errors and that the main flows run. What looks right on screen, how a car drives and how it feels are tested on a Vita, with its log (`nc -kl 9999`).
 
-The host leaves a mod's `tests/` folder out of the mod's files, so what's here doesn't go into the game.
+The mod's `mod.json` lists `tests` in `exclude`, so what's here doesn't go into the game.
 
 ## What's here
 

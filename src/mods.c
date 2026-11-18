@@ -214,6 +214,22 @@ static int parse_info(json_cursor *c, mod_info *m)
                     if (!inside_folder(p)) why = "has a path that is not in the mod's folder";
                 }
             }
+        } else if (strcmp(key, "exclude") == 0) {
+            /* Not needed: a list of files and folders in the mod's folder that are not installed, or null */
+            if (json_peek(c) == 'n') {
+                if (json_skip_value(c) < 0) return -1;
+            } else {
+                if ((r = string_list(c, &m->excludes[0][0], sizeof(m->excludes[0]), MOD_MAX_EXCLUDES, &m->exclude_count, &why)) < 0)
+                    return -1;
+                if (!r) why = "is not a list";
+                for (int i = 0; !why && i < m->exclude_count; i++) {
+                    char *p = m->excludes[i];
+                    while (strncmp(p, "./", 2) == 0) memmove(p, p + 2, strlen(p + 2) + 1);
+                    size_t n = strlen(p);
+                    while (n && p[n - 1] == '/') p[--n] = 0;
+                    if (!inside_folder(p)) why = "has a path that is not in the mod's folder";
+                }
+            }
         } else if (strcmp(key, "dependencies") == 0) {
             /* Not needed; when it is there, it has to be a list */
             if ((r = string_list(c, &m->dependencies[0][0], sizeof(m->dependencies[0]), MOD_MAX_DEPENDENCIES, &m->dependency_count,
@@ -742,6 +758,16 @@ static int is_screenshot(const mod_info *m, const char *relative)
     return 0;
 }
 
+/* Whether a file in a mod's folder is one the mod's "exclude" names, itself or by a folder it is in */
+static int is_excluded(const mod_info *m, const char *relative)
+{
+    for (int i = 0; i < m->exclude_count; i++) {
+        size_t n = strlen(m->excludes[i]);
+        if (strncmp(relative, m->excludes[i], n) == 0 && (relative[n] == 0 || relative[n] == '/')) return 1;
+    }
+    return 0;
+}
+
 static int apply_mod(const mod_info *m, const char *folder, overlay *o, const psarc *base, const psarc *patch, int *files, char *err,
                      size_t err_len)
 {
@@ -758,9 +784,9 @@ static int apply_mod(const mod_info *m, const char *folder, overlay *o, const ps
         for (int i = 0; i < l.count; i++) {
             const char *relative = l.paths[i];
             int is_edit = ends_with(relative, ".edit");
-            /* mod.json, a README at the top, its screenshots and its tests/ folder are about the mod: not game files */
+            /* mod.json, a README at the top, its screenshots, and what it excludes are about the mod: not game files */
             if (is_edit != pass || strcmp(relative, MODS_INFO_NAME) == 0 || strcasecmp(relative, MODS_README_NAME) == 0 ||
-                is_screenshot(m, relative) || strncmp(relative, "tests/", 6) == 0)
+                is_screenshot(m, relative) || is_excluded(m, relative))
                 continue;
 
             char target[1024], key[1024], full[1024];

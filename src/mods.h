@@ -9,7 +9,7 @@
  * of the one there (see edits.h). mod.json at its top is not a game file: it says what the mod is (name, id, version, author,
  * description, category, platforms, entities, and the mods it needs), and every mod has to have one, or it is listed but cannot be
  * installed. It can also have a changelog, screenshots, as the server allows (the screenshots are not game files either), and a
- * repositoryUrl, where its source is.
+ * repositoryUrl, where its source is, and an exclude list of files and folders of its own that are not game files.
  *
  * A mod is applied whole or not at all: when one of its edits cannot be made, nothing of it is, and it is said why.
  */
@@ -30,6 +30,7 @@ enum
 #define MOD_MAX_ENTITIES 32
 #define MOD_MAX_DEPENDENCIES 16
 #define MOD_MAX_SCREENSHOTS 6   /* as the server allows */
+#define MOD_MAX_EXCLUDES 32
 #define MOD_PATH_LEN 256        /* the longest path of a screenshot in a mod's folder, with its NUL */
 #define MOD_CHANGELOG_LEN 4096  /* the server allows 4000 characters */
 #define MOD_URL_LEN 512
@@ -52,6 +53,8 @@ typedef struct
     char repository_url[MOD_URL_LEN];  /* where its source is ("repositoryUrl"); maybe empty */
     char screenshots[MOD_MAX_SCREENSHOTS][MOD_PATH_LEN]; /* PNG, JPEG or WebP images in its folder, from its top; maybe none */
     int screenshot_count;
+    char excludes[MOD_MAX_EXCLUDES][MOD_PATH_LEN]; /* files and folders in its folder that are not installed, from its top; maybe none */
+    int exclude_count;
     int valid;              /* mod.json is there and complete; else the mod cannot be installed */
     char error[128];        /* what is wrong with it, when it is not valid */
     int enabled;   /* chosen to be applied */
