@@ -15,7 +15,8 @@ this.pageRightButton = this.addButton(this.PANEL_HALF_WIDTH + 3.0 * this.RIGHT_P
 this.pageRightButton = this.addButton(this.PANEL_HALF_WIDTH + 5.0 * this.RIGHT_PANEL_HALF_WIDTH / 6.0, this.BUTTON_HEIGHT / 2.0, this.RIGHT_PANEL_HALF_WIDTH / 3.0, this.BUTTON_HEIGHT, JOYSTICK0_R1, _("Next")); // leaderboard-refresh: was half the panel
 @@ end
 
-# two dividers between the three, where there was one between the two
+# the lines between the three (or as many as another mod puts there, saying so in leaderboardColumns), where there was
+# one between the two
 @@ find any-indent
 // right button shadow (always only two buttons)
 drawList.translate(this.parent.PANEL_HALF_WIDTH + this.parent.RIGHT_PANEL_HALF_WIDTH/2.0, 0);
@@ -27,9 +28,13 @@ drawList.drawTextureByHandle(
     this._buttonShadowTexture
 );
 @@ replace
-// right button shadows (leaderboard-refresh: three buttons, so two)
-drawList.translate(this.parent.PANEL_HALF_WIDTH + this.parent.RIGHT_PANEL_HALF_WIDTH/3.0, 0);
-for (refreshDivider = 0; refreshDivider < 2; refreshDivider += 1) {
+// right button shadows (leaderboard-refresh: three buttons, so two; or as many as leaderboardColumns says)
+local refreshColumns = 3;
+if (?this.parent.leaderboardColumns) {
+    refreshColumns = this.parent.leaderboardColumns;
+}
+drawList.translate(this.parent.PANEL_HALF_WIDTH + this.parent.RIGHT_PANEL_HALF_WIDTH/refreshColumns, 0);
+for (refreshDivider = 0; refreshDivider < refreshColumns - 1; refreshDivider += 1) {
     drawList.drawTextureByHandle(
         -this.parent.SHADOW_VERT_WIDTH / 2.0, -this.parent.BUTTON_HEIGHT / 2.0,
         this.parent.SHADOW_VERT_WIDTH / 2.0, -this.parent.BUTTON_HEIGHT / 2.0,
@@ -37,7 +42,7 @@ for (refreshDivider = 0; refreshDivider < 2; refreshDivider += 1) {
         -this.parent.SHADOW_VERT_WIDTH / 2.0, this.parent.BUTTON_HEIGHT / 2.0,
         this._buttonShadowTexture
     );
-    drawList.translate(this.parent.RIGHT_PANEL_HALF_WIDTH/3.0, 0);
+    drawList.translate(this.parent.RIGHT_PANEL_HALF_WIDTH/refreshColumns, 0);
 }
 @@ end
 
@@ -68,4 +73,18 @@ this.refreshButton.drawLabel = function(drawList) {
     local pageDraw = this.parent.pageRightButton.drawLabel;
     this:pageDraw(drawList);
 };
+@@ end
+
+# Refresh between Prev and Next for the d-pad and stick too (the popup moves between buttons by these, set up just now)
+@@ after any-indent
+this.setupButtonsAfterInit();
+@@ insert
+if (?this.refreshButton && ?this.pageLeftButton && ?this.pageRightButton) { // leaderboard-refresh
+    this.pageLeftButton.right = this.refreshButton;
+    this.refreshButton.left = this.pageLeftButton;
+    this.refreshButton.right = this.pageRightButton;
+    this.pageRightButton.left = this.refreshButton;
+    this.refreshButton.up = this.pageRightButton.up;
+    this.refreshButton.down = this.pageRightButton.down;
+}
 @@ end
