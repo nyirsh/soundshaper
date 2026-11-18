@@ -19,6 +19,11 @@ global Platformer_PlayMenu=function(_process){
 global QUICKRESTART_Restart = function() {
     local mainProcess = GameSystem.getProcess("Platformer_Main");
     if (?mainProcess) {
+        // Retry clears what cannons have shot (opening the pause menu does), so the level starts again without the
+        // platforms that were flying before
+        if (?mainProcess.destroyBullets) {
+            mainProcess.destroyBullets();
+        }
         mainProcess.userResetLevel();
         local statsProcess = GameSystem.getProcess("Platformer_StatsProcess");
         if (?statsProcess) {
@@ -35,6 +40,10 @@ global QUICKRESTART_PENDING = false;
 global QUICKRESTART_Request = function() {
     global QUICKRESTART_PENDING;
     if (QUICKRESTART_PENDING) {
+        return;
+    }
+    // during a replay (replays), Circle goes back from it instead
+    if (?REPLAYS_IsReplaying && REPLAYS_IsReplaying()) {
         return;
     }
     if (TOAST_IsShowing()) {
