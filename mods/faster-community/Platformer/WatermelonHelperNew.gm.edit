@@ -76,7 +76,8 @@ this.screenshotStatus=this.parent.parent.REQUEST_FAILED; // faster-community: no
 @@ end
 
 # The album list's icons as one image (an atlas, from a server that knows faster-community): an album panel in it asks for
-# the atlas instead of its own icon, and draws its cell of it. (Its completion is still checked with it, as before.)
+# the atlas instead of its own icon, and draws its cell of it. (Its completion is still checked with it, as before.) One
+# the server left out of an atlas with room for it has no icon: it isn't asked for (it was a 404).
 @@ find any-indent
 if (Watermelon_GetContentImage(callback_textureFetch, this, bucketID, this.thumbnailURL)) {
     this.screenshotStatus=this.parent.parent.WAITING_FOR_RESPONSE;
@@ -85,6 +86,8 @@ if (Watermelon_GetContentImage(callback_textureFetch, this, bucketID, this.thumb
 if (?this.fcAtlas) {
     local fcAtlasRequest = FASTERCOMMUNITY_AtlasPanelRequestScreenshot; // faster-community
     this:fcAtlasRequest(tab);
+} else if (?this.fcNoImage) {
+    this.screenshotStatus=this.parent.parent.REQUEST_FAILED; // faster-community: left out of the atlas, it has no icon
 } else if (Watermelon_GetContentImage(callback_textureFetch, this, bucketID, this.thumbnailURL)) {
     this.screenshotStatus=this.parent.parent.WAITING_FOR_RESPONSE;
 }

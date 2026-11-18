@@ -59,6 +59,88 @@ global FASTERCOMMUNITY_WaitForHandshake = function(proc, msElapsed) {
     global FASTERCOMMUNITY_HandshakeWaitedMs = FASTERCOMMUNITY_HandshakeWaitedMs + msElapsed;
     return true;
 };
+
+// faster-community: true from signing in until server-api-client knows whether the server has the API (its compatibility
+// check and handshake, ~1.4 s on the Vita): meanwhile the server doesn't know this session has faster-community, so a page
+// asked for comes without what the mod reads (its thumbnail atlas, the next page, the albums' completion), and is followed
+// by a request for each of its thumbnails; and the level info popup's requests can't go as one fcLevelInfo.
+global FASTERCOMMUNITY_ApiPending = function() {
+    global SERVERAPI;
+    if (!?SERVERAPI || !Watermelon_IsOnline()) {
+        return false;
+    }
+    return SERVERAPI.serverState == SERVERAPI_SERVER_NONE || SERVERAPI.serverState == SERVERAPI_SERVER_CHECKING;
+};
+
+// faster-community: the page and level info requests made while FASTERCOMMUNITY_ApiPending, held until it isn't (or for at
+// most FASTERCOMMUNITY_HANDSHAKE_WAIT_MS), and then made as they are once the handshake is done: answered from fcStart, as
+// part of fcLevelInfo, or sent with the server knowing the mod. Going somewhere right after signing in (another tab, a
+// profile, a level's info) used to send them the game's way, one request per thumbnail and five per level info popup.
+global FASTERCOMMUNITY_Held = { items = {}, waitedMs = 0, ticking = false, gaveUp = false };
+
+// holds request r ({ bucket, send = function() }, called with r as this) while the handshake is still to come: true
+// when it is held
+global FASTERCOMMUNITY_Hold = function(r) {
+    local held = FASTERCOMMUNITY_Held;
+    if (!FASTERCOMMUNITY_ApiPending()) {
+        held.gaveUp = false;
+        return false;
+    }
+    if (held.gaveUp || !?GAMEUPDATEDATA) {
+        return false;
+    }
+    held.items[tableCount(held.items)] = r;
+    if (!held.ticking) {
+        held.ticking = true;
+        held.waitedMs = 0;
+        GAMEUPDATEDATA.registerAction({
+            update = function(msElapsed) {
+                return FASTERCOMMUNITY_HeldTick(msElapsed);
+            }
+        });
+    }
+    return true;
+};
+
+// each frame while requests are held: true once they've gone
+global FASTERCOMMUNITY_HeldTick = function(msElapsed) {
+    local held = FASTERCOMMUNITY_Held;
+    held.waitedMs += msElapsed;
+    local pending = FASTERCOMMUNITY_ApiPending();
+    if (pending && held.waitedMs < FASTERCOMMUNITY_HANDSHAKE_WAIT_MS && tableCount(held.items) > 0) {
+        return false;
+    }
+    if (pending) {
+        held.gaveUp = true; // no handshake: what comes next isn't held either, until the next sign-in
+    }
+    local items = held.items;
+    held.items = {};
+    held.ticking = false;
+    local n = tableCount(items);
+    if (n > 0) {
+        print("faster-community: " + n + " requests held " + held.waitedMs + " ms for the handshake go now (still pending="
+            + pending + ")");
+    }
+    for (i = 0; i < n; i += 1) {
+        local r = items[i];
+        local f = r.send;
+        r:f();
+    }
+    return true;
+};
+
+// a purge of a bucket drops its held requests, as it cancels those sent
+global FASTERCOMMUNITY_HeldPurge = function(bucket) {
+    local held = FASTERCOMMUNITY_Held;
+    local keep = {};
+    local n = tableCount(held.items);
+    for (i = 0; i < n; i += 1) {
+        if (held.items[i].bucket != bucket) {
+            keep[tableCount(keep)] = held.items[i];
+        }
+    }
+    held.items = keep;
+};
 // faster-community: true while the screen's current tab hasn't had its page yet (it is on its way, or about to be asked
 // for), and the game is signed in to the server: not offline, where the tab has nothing to wait for.
 global FASTERCOMMUNITY_TabLoading = function(proc) {
@@ -235,6 +317,9 @@ global FASTERCOMMUNITY_UseAtlas = function(panels) {
         };
         FASTERCOMMUNITY_AtlasHolders[atlas.id] = holder;
     }
+    // the server leaves out of the atlas only what has no image (and what is past its last cell): one left out of an atlas
+    // with room for it has none, and asking for it would be a request for a 404
+    local full = n >= FASTERCOMMUNITY_ATLAS_MAX_CELLS;
     local np = tableCount(panels);
     for (i = 0; i < np; i += 1) {
         local p = panels[i];
@@ -244,14 +329,27 @@ global FASTERCOMMUNITY_UseAtlas = function(panels) {
         if (p.type == "album") {
             // an album's icon (an atlas with a url): its requestScreenshot also checks the album's completion, so it
             // stays, and asks for the atlas (WatermelonHelperNew.gm.edit) instead of the album's own icon
-            if (!?holder.url || !?p.albumID || !?cellOf[p.albumID]) {
+            if (!?holder.url || !?p.albumID) {
+                continue;
+            }
+            if (!?cellOf[p.albumID]) {
+                if (!full) {
+                    p.fcNoImage = true; // shown as one whose icon couldn't be had (WatermelonHelperNew.gm.edit)
+                }
                 continue;
             }
             p.fcAtlasCell = cellOf[p.albumID];
             p.fcOwnRequestScreenshot = FASTERCOMMUNITY_AlbumOwnIcon;
         } else {
             local level = FASTERCOMMUNITY_PanelLevel(p);
-            if (?holder.url || !?level || !?cellOf[level]) {
+            if (?holder.url || !?level) {
+                continue;
+            }
+            if (!?cellOf[level]) {
+                // (not the activity feed's: its atlas has the levels of some kinds of event only)
+                if (!full && p.type != "activityLevel") {
+                    p.requestScreenshot = FASTERCOMMUNITY_NoThumbnail;
+                }
                 continue;
             }
             p.fcAtlasCell = cellOf[level];
@@ -267,6 +365,53 @@ global FASTERCOMMUNITY_UseAtlas = function(panels) {
 
 // the atlases asked for, or here, by id
 global FASTERCOMMUNITY_AtlasHolders = {};
+// every atlas holder asked for since the menu was entered, so an atlas texture that is unloaded is let go of by each
+// holder that has it (the same atlas can have more than one: the page's panels kept from before leaving the menu have the
+// one they were made with, the page made again has another, and the engine gives both the same texture for the same
+// url). One that kept it drew, or made shapes of, a texture that was gone, which crashed the Vita (seen right after "the
+// album icon atlas is here"). They ask for it again when they are shown (their panels' requestScreenshot).
+global FASTERCOMMUNITY_AllHolders = {};
+global FASTERCOMMUNITY_TrackHolder = function(h) {
+    if (!?h.tracked) {
+        h.tracked = true;
+        FASTERCOMMUNITY_AllHolders[tableCount(FASTERCOMMUNITY_AllHolders)] = h;
+    }
+};
+// holder g has no texture any more: nothing draws it, and its panels ask again when shown
+global FASTERCOMMUNITY_ForgetAtlasTexture = function(g) {
+    g.texture = null;
+    g.status = FASTERCOMMUNITY_ATLAS_NOT_ASKED;
+    g.shapes = 0;
+    local n = tableCount(g.panels);
+    for (j = 0; j < n; j += 1) {
+        local p = g.panels[j];
+        if (?p && typeName(p) == "table") {
+            p.fcAtlasShape = null;
+            if (?p.parent && ?p.parent.parent && (p.screenshotStatus == p.parent.parent.RESPONSE_RECEIVED
+                    || p.screenshotStatus == p.parent.parent.WAITING_FOR_RESPONSE)) {
+                p.screenshotStatus = p.parent.parent.NO_REQUEST;
+            }
+        }
+    }
+};
+// unloads atlas texture t, after every holder that has it has let go of it
+global FASTERCOMMUNITY_UnloadAtlasTexture = function(t) {
+    local n = tableCount(FASTERCOMMUNITY_AllHolders);
+    for (k = 0; k < n; k += 1) {
+        local g = FASTERCOMMUNITY_AllHolders[k];
+        if (?g.texture && g.texture == t) {
+            FASTERCOMMUNITY_ForgetAtlasTexture(g);
+        }
+    }
+    Video.unloadTextureByHandle(t, FILEHELPER_AREA_SAVEDATA);
+};
+global FASTERCOMMUNITY_ATLAS_MAX_CELLS = 12; // as the server makes them (ThumbnailAtlasService.MaxCells)
+
+// a panel's requestScreenshot, for a level its page's atlas says has no thumbnail: as a request for it that failed
+global FASTERCOMMUNITY_NoThumbnail = function(tab) {
+    this.screenshotStatus = this.parent.parent.REQUEST_FAILED;
+    return true;
+};
 
 // an album panel's own icon, for when its atlas can't be had (as its requestScreenshot asks for it)
 global FASTERCOMMUNITY_AlbumOwnIcon = function(tab) {
@@ -303,6 +448,7 @@ global FASTERCOMMUNITY_AtlasFetch = function(h, tab) {
     }
     h.status = FASTERCOMMUNITY_ATLAS_ON_ITS_WAY;
     h.tab = tab;
+    FASTERCOMMUNITY_TrackHolder(h);
     // album icons from the atlas's url, as an album's icon; level thumbnails as the thumbnail of the level "fcatlas"
     local asked = false;
     if (?h.url) {
@@ -405,6 +551,14 @@ global FASTERCOMMUNITY_AtlasBack = function(h, texture, serverMessage) {
     local n = tableCount(h.panels);
     for (i = 0; i < n; i += 1) {
         local p = h.panels[i];
+        // not one that has been made over (its page was made again), or whose screen is gone, or that has let go of the
+        // atlas: it asks again if it is shown
+        if (!?p || typeName(p) != "table" || p.fcAtlas != h || !?p.parent || !?p.parent.parent || !?h.texture) {
+            continue;
+        }
+        if (p.screenshotStatus != p.parent.parent.WAITING_FOR_RESPONSE) {
+            continue;
+        }
         FASTERCOMMUNITY_AtlasShape(p, h);
         p.screenshotStatus = p.parent.parent.RESPONSE_RECEIVED;
     }
@@ -461,7 +615,7 @@ global FASTERCOMMUNITY_AtlasPanelUnloadScreenshot = function() {
         h.shapes -= 1;
         if (h.shapes <= 0 && ?h.texture && !FASTERCOMMUNITY_AtlasAwaited(h)) {
             print("faster-community: an atlas is unloaded with the last of its panels");
-            Video.unloadTextureByHandle(h.texture, FILEHELPER_AREA_SAVEDATA);
+            FASTERCOMMUNITY_UnloadAtlasTexture(h.texture);
             h.texture = null;
             h.status = FASTERCOMMUNITY_ATLAS_NOT_ASKED;
             if (FASTERCOMMUNITY_AtlasHolders[h.id] == h) {
@@ -639,6 +793,10 @@ global FASTERCOMMUNITY_StartTake = function(t) {
         FASTERCOMMUNITY_Capture[tableCount(FASTERCOMMUNITY_Capture)] = t;
         return true;
     }
+    // right after signing in: once the server knows the mod (FASTERCOMMUNITY_Hold)
+    if (FASTERCOMMUNITY_Hold({ bucket = t.bucket, t = t, send = function() { FASTERCOMMUNITY_StartSend(this.t); } })) {
+        return true;
+    }
     local key = FASTERCOMMUNITY_StartKey(t);
     if (FASTERCOMMUNITY_BatchTake(FASTERCOMMUNITY_Start, key, t)) {
         return true;
@@ -750,6 +908,7 @@ global FASTERCOMMUNITY_StartAll = function(proc) {
         || !?SERVERAPI_IsAvailable || !SERVERAPI_IsAvailable()) {
         return;
     }
+    st.tried = true; // once a sign-in, even when every tab already has its page
     // the More menu's tabs are set up when it is first opened (or signed in to): the PS Vita's, or the PS3's
     if ((!?proc.tabs[proc.MORE_ONE_INDEX] || !?proc.tabs[proc.MORE_ONE_INDEX].request) && ?proc.moreButton && ?proc.moreButton.moreWidget) {
         if (?GameSystem.getProcess("Platformer_MainMenu5PS3_CommunityScreen") && ?MainMenu5_CommunityScreenMore_method_helper_populateOptionsFunction_PS3) {
@@ -944,6 +1103,11 @@ global FASTERCOMMUNITY_PanelLevel = function(p) {
 global FASTERCOMMUNITY_InfoTick = function(proc) {
     FASTERCOMMUNITY_Setup();
     if (FASTERCOMMUNITY_CommunityShowing(proc) && ?SERVERAPI_IsAvailable && SERVERAPI_IsAvailable()) {
+        // fcStart, when the sign-in's handshake was done away from the community screen (in a level, say), or while it
+        // showed Downloads: as soon as it is shown, not as each tab's own request after another
+        if (!?FASTERCOMMUNITY_Start.tried) {
+            FASTERCOMMUNITY_StartAll(proc);
+        }
         FASTERCOMMUNITY_ProfileTick(proc);
     }
     local info = FASTERCOMMUNITY_Info;
@@ -1222,6 +1386,10 @@ global FASTERCOMMUNITY_InfoSend = function(w) {
 // request w: answered from what was kept (true), waiting for fcLevelInfo (true), or sent to the server
 global FASTERCOMMUNITY_InfoRequest = function(w) {
     local info = FASTERCOMMUNITY_Info;
+    // right after signing in: once fcLevelInfo can be sent (FASTERCOMMUNITY_Hold)
+    if (FASTERCOMMUNITY_Hold({ bucket = w.bucket, w = w, send = function() { FASTERCOMMUNITY_InfoResend(this.w); } })) {
+        return true;
+    }
     // asked for again and on its way: that answer, for all of the popup's requests at once
     if ((w.kind == "follow" && ?info.authorsOnTheirWay[w.key]) || (w.kind != "follow" && ?info.onTheirWay[w.key])) {
         info.waiting[tableCount(info.waiting)] = w;
@@ -1233,14 +1401,45 @@ global FASTERCOMMUNITY_InfoRequest = function(w) {
     // nothing kept for the level: ask for it now (the requests after this one for it wait for that), with its author
     // (the popup's follow status), and with the levels of the page shown that have nothing kept either, so opening those
     // needs nothing more
-    if (w.kind != "follow" && w.key != "" && !?info.onTheirWay[w.key] && ?SERVERAPI_IsAvailable && SERVERAPI_IsAvailable()) {
-        FASTERCOMMUNITY_InfoAskWith(w.key);
+    local level = w.key;
+    if (w.kind == "follow") {
+        // the popup's follow status, when it asks for that first: its level's, with its author
+        level = FASTERCOMMUNITY_InfoPopupLevelOf(w.key);
+    }
+    if (?level && level != "" && !?info.onTheirWay[level] && (w.kind != "follow" || FASTERCOMMUNITY_InfoWants(level))
+            && ?SERVERAPI_IsAvailable && SERVERAPI_IsAvailable()) {
+        FASTERCOMMUNITY_InfoAskWith(level);
     }
     if ((w.kind == "follow" && ?info.authorsOnTheirWay[w.key]) || (w.kind != "follow" && ?info.onTheirWay[w.key])) {
         info.waiting[tableCount(info.waiting)] = w;
         return true;
     }
     return FASTERCOMMUNITY_InfoSend(w);
+};
+
+// the level of the level info popup open for author's level, or null
+global FASTERCOMMUNITY_InfoPopupLevelOf = function(author) {
+    local popup = GameSystem.getProcess("Platformer_CommunityLevelInfoPopup");
+    if (!?popup || !?popup.levelVersionID || !?popup.authorID || FASTERCOMMUNITY_Id(popup.authorID) != author) {
+        return null;
+    }
+    local r = {};
+    Watermelon_ParseLevelObjectString(popup.levelVersionID, r);
+    if (!?r.levelId || r.levelId == "") {
+        return null;
+    }
+    return r.levelId;
+};
+
+// request w, held for the handshake, made now: as the game's caller would have been told it failed, when it can't be sent
+global FASTERCOMMUNITY_InfoResend = function(w) {
+    if (!FASTERCOMMUNITY_InfoRequest(w)) {
+        w.done = true;
+        local f = w.cb;
+        if (?f) {
+            f(w.data, null, -1);
+        }
+    }
 };
 
 global FASTERCOMMUNITY_LevelHearts_Get = function(cb, data, bucket, levelId) {
@@ -1460,6 +1659,7 @@ global FASTERCOMMUNITY_Purge = function(bucket) {
     local info = FASTERCOMMUNITY_Info;
     info.waiting = FASTERCOMMUNITY_InfoKeep(info.waiting, bucket);
     info.later = FASTERCOMMUNITY_InfoKeep(info.later, bucket);
+    FASTERCOMMUNITY_HeldPurge(bucket);
     return FASTERCOMMUNITY_InfoEngine.Purge(bucket);
 };
 
@@ -1860,6 +2060,34 @@ global FASTERCOMMUNITY_PopupSettled = function(proc) {
     return FASTERCOMMUNITY_Info.sending == 0 && tableCount(FASTERCOMMUNITY_Info.waiting) == 0;
 };
 
+// faster-community: the level info popup the menu opens again when you come back from its level (PersistentDataHelper.gm)
+// showed no thumbnail when its panel had its thumbnail from an atlas: leaving the menu unloaded the atlases
+// (FASTERCOMMUNITY_LeavingMenu), and the popup draws the panel's cell of it, which the panel only asks for again once the
+// screen behind shows it. Each frame of a popup, its panel asks for its thumbnail now: its page's atlas (the page behind
+// the popup), whose cell the popup then draws, or, when the panel isn't in one, its own. Once a popup.
+global FASTERCOMMUNITY_PopupThumbTick = function(proc, id) {
+    local p = proc.panel;
+    if (!?p || typeName(p) != "table" || ?p.fcPopupAsked && p.fcPopupAsked == id || ?p.fcAtlasShape || !?p.requestScreenshot
+        || !?p.parent || !?p.parent.parent || !?p.parent.parent.NO_REQUEST) {
+        return;
+    }
+    if (p.screenshotStatus != p.parent.parent.NO_REQUEST) {
+        return; // it has it, it's on its way, or it can't be had
+    }
+    if (!?p.fcAtlas && ?p.screenshotTexture) {
+        return;
+    }
+    p.fcPopupAsked = id;
+    local tab = proc.REQUEST_BUCKET;
+    local kind = "its own thumbnail";
+    if (?p.fcAtlas) {
+        tab = p.fcAtlas.tab; // the page's, as its panels ask for it: closing the popup doesn't cancel it
+        kind = "its page's atlas";
+    }
+    print("faster-community: the level info popup's panel asks for " + kind);
+    p.requestScreenshot(tab);
+};
+
 // each frame
 global FASTERCOMMUNITY_PreloadTick = function(msElapsed) {
     local pre = FASTERCOMMUNITY_Preload;
@@ -1867,6 +2095,7 @@ global FASTERCOMMUNITY_PreloadTick = function(msElapsed) {
     local id = null;
     if (?proc) {
         id = proc.Process.getObjectID();
+        FASTERCOMMUNITY_PopupThumbTick(proc, id);
     }
     if (pre.state != FASTERCOMMUNITY_PRELOAD_NONE && pre.popup != id) {
         // its popup is closed (and its bucket purged, which cancels Play's own request too): dropped
@@ -1974,13 +2203,15 @@ if (!?FASTERCOMMUNITY_LevelDataEngine) {
 // Kept, they took texture memory a level needed; and back in the menu, panels drew them as if they were still there.
 global FASTERCOMMUNITY_LeavingMenu = function(communityScreen) {
     local holders = {};
-    local panelsOf = function(results, holders) {
+    local keptPanels = {}; // the panels the menu keeps for when you come back (PersistentDataHelper.gm gives them the new menu)
+    local panelsOf = function(results, holders, keptPanels) {
         if (!?results || typeName(results) != "table" || !?results.panels) {
             return;
         }
         foreach (p in results.panels) {
             if (?p && typeName(p) == "table" && ?p.fcAtlas) {
                 holders[tableCount(holders)] = p.fcAtlas;
+                keptPanels[tableCount(keptPanels)] = p;
                 p.fcAtlasShape = null;
                 if (p.screenshotStatus == 2 || p.screenshotStatus == 1) { // RESPONSE_RECEIVED, WAITING_FOR_RESPONSE
                     p.screenshotStatus = 0;                                // NO_REQUEST: asked for again when shown
@@ -1997,9 +2228,9 @@ global FASTERCOMMUNITY_LeavingMenu = function(communityScreen) {
         for (j = 0; j < numTabs; j += 1) {
             local tab = communityScreen.tabs[j];
             if (?tab && typeName(tab) == "table") {
-                panelsOf(tab.results, holders);
-                panelsOf(tab.prevResults, holders);
-                panelsOf(tab.nextResults, holders);
+                panelsOf(tab.results, holders, keptPanels);
+                panelsOf(tab.prevResults, holders, keptPanels);
+                panelsOf(tab.nextResults, holders, keptPanels);
             }
         }
         // the Online Albums list keeps its own (see PersistentDataHelper.gm)
@@ -2008,9 +2239,9 @@ global FASTERCOMMUNITY_LeavingMenu = function(communityScreen) {
             if (?albums && ?albums.internalStates && ?albums.ALBUMLIST_INTERNALSTATEID) {
                 local kept = albums.internalStates[albums.ALBUMLIST_INTERNALSTATEID].persistentData;
                 if (?kept) {
-                    panelsOf(kept.results, holders);
-                    panelsOf(kept.prevResults, holders);
-                    panelsOf(kept.nextResults, holders);
+                    panelsOf(kept.results, holders, keptPanels);
+                    panelsOf(kept.prevResults, holders, keptPanels);
+                    panelsOf(kept.nextResults, holders, keptPanels);
                 }
             }
         }
@@ -2028,8 +2259,31 @@ global FASTERCOMMUNITY_LeavingMenu = function(communityScreen) {
         }
         h.status = FASTERCOMMUNITY_ATLAS_NOT_ASKED;
         h.shapes = 0;
+        h.panels = {};
+    }
+    // each holder keeps only the panels the menu keeps. The others (the Online Albums list is built twice as its tab opens,
+    // and the first build is dropped) keep the gone menu's level selector as their parent: the atlas, asked for again back
+    // in the menu, read it for each of them as it came (FASTERCOMMUNITY_AtlasBack, FASTERCOMMUNITY_AtlasShape), and the
+    // game crashed (a coredump on the PS Vita, right after "the album icon atlas is here")
+    foreach (p in keptPanels) {
+        local h = p.fcAtlas;
+        local np = tableCount(h.panels);
+        local found = false;
+        for (k = 0; k < np && !found; k += 1) {
+            found = h.panels[k] == p; // (a tab's page and the Online Albums list's can be the same one)
+        }
+        if (!found) {
+            h.panels[np] = p;
+        }
     }
     global FASTERCOMMUNITY_AtlasHolders = {};
+    local nAll = tableCount(FASTERCOMMUNITY_AllHolders);
+    for (k = 0; k < nAll; k += 1) {
+        local g = FASTERCOMMUNITY_AllHolders[k];
+        FASTERCOMMUNITY_ForgetAtlasTexture(g); // (the textures themselves are unloaded once the menu is gone)
+        g.tracked = false;
+    }
+    global FASTERCOMMUNITY_AllHolders = {};
     local im = FASTERCOMMUNITY_Images;
     if (?im.texture) {
         textures[tableCount(textures)] = im.texture;

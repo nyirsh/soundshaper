@@ -40,6 +40,8 @@ Most of this needs a server that knows the mod: [soundshapesserver](https://gitl
 
 **Sooner, and in a better order:**
 - **The handshake first:** the first tab waits for Server API Client's handshake, so the server knows about the mod before it answers.
+- **Nothing the old way after signing in:** whatever you open before the handshake is done (another tab, a profile, a level's info) waits for it too, instead of going out the game's way, a request per thumbnail and five per level popup. Signing in away from the community screen (in a level, say) still gets every tab's first page in one request, as soon as you're back on it.
+- **No requests for missing thumbnails:** a level or album the server leaves out of a page's atlas has no image, so it isn't asked for.
 - **The sign-in popup:** it stays up until the tab has its levels and thumbnails, and shows what it is waiting for if [Better login dialog](../better-login-dialog) is installed.
 - **No duplicates:** a request already on its way, or answered a moment ago, isn't sent again.
 - **The level, before Play:** a level whose popup has nothing else to load is downloaded while you look at it. It isn't preloaded for a leaderboard that still has pages to load, so paging through one isn't held up. Play's like status comes from the popup, so it needs no request either.
