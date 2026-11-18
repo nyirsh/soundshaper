@@ -1,0 +1,7 @@
+# recording: a car exploding is put in the run (a replay of it makes the car explode then, and not otherwise)
+
+@@ after any-indent
+parent.bShouldPlayDeathSound = true;
+@@ insert
+if (?RECORDING_NoteCarExploded) { RECORDING_NoteCarExploded(); } // recording
+@@ end

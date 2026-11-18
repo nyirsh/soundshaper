@@ -1,6 +1,6 @@
 # Recording
 
-A library mod for other mods. It records each run of a level you play, and gives other mods what they need to keep runs, show them as ghosts or play them back as replays: the runs, a reader for them, and the level they are of. It doesn't save, show or play anything itself (that's for mods such as [Replays](../replays)), and changes no game file: its script is loaded by [Mod core](../mod-core).
+A library mod for other mods. It records each run of a level you play, and gives other mods what they need to keep runs, show them as ghosts or play them back as replays: the runs, a reader for them, and the level they are of. It keeps the runs that are saved (below), but shows and plays nothing itself (that's for mods such as [Replays](../replays)). Its script is loaded by [Mod core](../mod-core); it edits one game file (the car's, to put when a car explodes in a run).
 
 A mod that uses it lists it in its `mod.json`:
 
@@ -10,7 +10,7 @@ A mod that uses it lists it in its `mod.json`:
 
 ## What it records
 
-A run starts when the play timer starts (spawning, or restarting the level), and ends when you win. Leaving the level, or restarting it, drops the run. Campaign levels and community levels (online or downloaded) are recorded. Levels in the editor and the tutorials aren't, and neither are runs played with a cheat (the game's `DONTPOSTBECAUSEYOUCHEATED`) or longer than 20 minutes.
+A run starts when the play timer starts (spawning, or restarting the level), and ends when you win. Leaving the level, or restarting it, drops the run. Campaign levels and community levels (online or downloaded) are recorded. Levels in the editor and the tutorials aren't, and neither are runs longer than 20 minutes. Runs played with a cheat are recorded too, with `cheated = true` on the replay.
 
 Only the player is recorded: where it is every 50 ms of play time (where it was at that moment, between the frames around it, so the frame rate doesn't matter), and whether it is dead, sticky, in a vehicle, held by something (a pipe, an elevator) or has won. Each position is a step from the one before, in 1/16 of a grid cell. A step of up to 30 (almost two cells) in x and y takes two characters, and a bigger one, such as a respawn, takes seven. That makes about 40 bytes a second, 2.4 KB a minute, kept as a string in pieces of 512 characters while it records. So a run takes no more memory than its own string, and finishing one copies it only a few times.
 
@@ -32,6 +32,14 @@ A run should start with nothing shot out, as it does after a level's start and t
 
 The inputs alone don't play out the same way twice either, for the same reasons, so a replay needs the path too: it plays the inputs, and keeps the player on the path. Only with the inputs does the level react to a replay as it did to you: enemies that speed up when you stand on them (only when the player is sticking to them), pipes (only when you push into them), bounce pads (only when the player really lands on them).
 
+## Saved runs
+
+A mod asks for a run to be saved (`RECORDING_SaveRun`), lists the saved ones and loads them; the files are kept here, so that a mod that only shows a ghost, say, needs no more than this one.
+
+Each saved run is a file of its own in the savedata (`recording_<id>.json.z`, compressed: a minute is a few KB), and `recording_index.json.z` lists them, with what a list shows of each (so no file is read to show one), and your best run of each level (for "new best"), saved or not. They are written along with the next save the game makes itself, as the game can't make two saves at once (a save of this mod's own could make one of the game's fail). If the game hasn't saved by then, they're saved on their own: half a second after a run is saved or deleted, 4 seconds after a win (so not over the win screen's own save). No run is saved when the savedata has less than 256 KB left. The Mods list shows how saving went, as this mod's status.
+
+The run you last finished is kept (in memory, about 25 KB a 5-minute run) till you finish another, with `.pb` set when it's your best of the level. Giving up a run (`RECORDING_SnapshotRun`) can be kept as an unfinished one (`RECORDING_KeepUnfinished`): the level's latest is the one that stays.
+
 ## Functions
 
 | Function | |
@@ -44,6 +52,15 @@ The inputs alone don't play out the same way twice either, for the same reasons,
 | `RECORDING_IsRecording()` | Whether a run is being recorded. |
 | `RECORDING_GetRecording()` | The run being recorded, `{ key, level, mode, encoder }`, or `null`. `encoder.getData()` is its samples so far. |
 | `RECORDING_SetBlocked(name, blocked)` | Stops runs being recorded while `blocked` is `true`, for whoever `name` is (use your mod's id), e.g. while your mod plays a replay, so it isn't recorded as a run of yours. The run being recorded is dropped. Recording starts again at the next run once nobody blocks it. |
+| `RECORDING_SaveRun(replay)` | Saves a run (from `RECORDING_AddRunListener`, or a snapshot) with the game's next save; it has `.savedID` after. Returns its entry (below), or `null` when there's no room. Not again if it's saved already. |
+| `RECORDING_KeepUnfinished(replay)` | Saves a run you're giving up (`RECORDING_SnapshotRun`'s, `.unfinished`) in place of the level's earlier one. |
+| `RECORDING_DeleteRun(id)` | Deletes a saved run by its entry's id. `false` when there's none. |
+| `RECORDING_ListRuns(key, levelID)` | The saved runs of that level (all of them for a `null` key), newest first, from 0, as entries: `{ id, file, key, level, time, notes, totalNotes, deaths, date, player, where }` (and `unfinished`). With a `levelID`, a community level's runs of its other versions too. Empty till the savedata is read. |
+| `RECORDING_LoadRun(entry)` | A saved run (a replay, with `.savedID`), or `null` (not while the game saves). |
+| `RECORDING_GetBest(key)` | The best run of that level you've finished (`{ time, notes }`), saved or not, or `null`. |
+| `RECORDING_GetLastRun()` | The run you last finished, with `.pb`, `.prevBest` and `.savedID`, or `null`. |
+| `RECORDING_IsUnsavedBest()` | Whether that run is your best of its level and isn't saved. |
+| `RECORDING_FormatDate(ts)`, `RECORDING_DateNumber(ts)` | A run's `date` as `"17 Nov 2026"`, and as seconds. |
 | `RECORDING_FormatTime(ms)` | `"1:23.45"`. |
 | `RECORDING_PackInput(dir, perc, jump, stick)`, `RECORDING_UnpackInput(value)` | What you press, as an input event's value, and back. |
 
@@ -66,8 +83,12 @@ if (reader.sampleAt(GameSystem.getMSSincePlayStart())) {
 | `RECORDING_EVENT_MUSIC` (2) | The steps since the level started (`Platformer_Main.stepForever`, modulo 4096), each time that's a multiple of 32. |
 | `RECORDING_EVENT_INPUT` (3) | What you're pressing now: `RECORDING_UnpackInput(value)` gives `{ dir, perc, jump, stick }` (`dir` and `perc` as the player's `logicalDir` and `dirPerc`). |
 | `RECORDING_EVENT_FPS` (5) | The frame rate now (frames a second, over the last half second). `RECORDING_FpsMeter()` measures it the same way. |
-| `RECORDING_EVENT_FRAME` (6) | The frame rate of the slowest frame of the last 200 ms (rounded to the nearest 5, above 10), each time that changes: a dropped frame shows, which a frame rate over a longer time hides. Runs have this instead of `RECORDING_EVENT_FPS` (5), which older ones have. |
+| `RECORDING_EVENT_FRAME` (6) | The frame rate over the last 200 ms (frames over the time they took, rounded to a whole number), each time it changes by 2 or more: a dropped frame shows, which a frame rate over a longer time hides. Runs have this instead of `RECORDING_EVENT_FPS` (5), which older ones have. |
 | `RECORDING_EVENT_STICK` (4) | Where the player is on what it's stuck to: `RECORDING_UnpackStick(value)` gives it from the middle of that body (a `vector2D`, world units), or `null` when it's stuck to nothing. `RECORDING_GetStickBody(player)` is the body it's stuck to now. |
+| `RECORDING_EVENT_PAD` (7) | The buttons a vehicle reads itself, as bits: R1 (1), L1 (2) and Square (4). A car turns in the air with R1 and L1, and boosts with Square. |
+| `RECORDING_EVENT_EXPLODE` (8) | A car exploded (the player in it died). Always 0. A replay's car only explodes then. |
+| `RECORDING_EVENT_ENTER_VEHICLE` (9) | The player got into a vehicle: its UID in the level (`getUID()`), modulo 4096. |
+| `RECORDING_EVENT_EXIT_VEHICLE` (10) | The player got out of a vehicle (or was let go of): its UID, as above. |
 
 Reading forwards is cheap: a reader never unpacks the whole run. Going back reads it again from the start, and gives the events again.
 

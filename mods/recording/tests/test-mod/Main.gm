@@ -1,0 +1,92 @@
+// Test only (see README.md here): plays Hills n' Spills for 5 seconds, wins, then checks the run the recording mod made:
+// the reader's samples and events, and the snapshot. Prints "RTEST: ..." lines, ending with "RTEST: done" (and "FAIL" lines
+// for what's wrong).
+global RTEST = {
+    stage = "boot", ms = 0, lastTimer = null, spawned = false, run = null, fails = 0,
+    say = function(text) { print("RTEST: " + text); },
+    check = function(ok, what) { if (ok) { this.say("ok: " + what); } else { this.fails += 1; this.say("FAIL: " + what); } },
+    update = function(msElapsed) {
+        global SAVE_DATA;
+        this.ms += msElapsed;
+        local proc = GameSystem.getProcess("Platformer_Main");
+        local t = GameSystem.getMSSincePlayStart();
+        if (this.stage == "boot") {
+            if (!?SAVE_DATA || this.ms < 3000 || GAMEUPDATEDATA.isSaveBusy()) { return false; }
+            RECORDING_AddRunListener(function(replay) { global RTEST; RTEST.run = replay; });
+            SAVEDATAHELPER_SetLevelData({ mode = "play", recordName = "VicLand", trackName = "Hills n' Spills", playMode = "play",
+                baseFilename = "vic1_ver2", levelUnlocks = function() {}, leaderboardURL = "global/~campaign:vic1_ver2", campaign = true });
+            local p = GameSystem.startNewProcessList("Platformer_Main", true);
+            GameSystem.runProcess("ControllerConfig");
+            p.configure("Platformer/levels", "vic1_ver2", "play");
+            p.setFileArea(FILEHELPER_AREA_GAMEDATA);
+            this.stage = "run";
+            return false;
+        }
+        if (this.stage == "run") {
+            if (!?proc || proc.isLoadingLevel() || !?proc.player) { return false; }
+            if (?this.lastTimer && t < this.lastTimer) { this.spawned = true; }
+            this.lastTimer = t;
+            if (!this.spawned) { return false; }
+            if (t > 2500 && !?this.snap) {
+                this.snap = RECORDING_SnapshotRun();
+                this.check(?this.snap && this.snap.unfinished, "a snapshot of the run so far, marked unfinished");
+            }
+            if (t > 5000) {
+                this.check(RECORDING_IsRecording(), "recording");
+                SYSTEMHELPER_NotifyEvent("Player_Win", proc.player.Entity);
+                this.stage = "check"; this.ms = 0;
+            }
+            return false;
+        }
+        if (this.stage == "check" && this.ms > 1500) {
+            local run = this.run;
+            this.check(?run, "the run listener got the run");
+            if (?run) {
+                this.check(run.key == "a:VicLand/vic1_ver2", "the key " + run.key);
+                this.check(run.time > 3000 && run.time < 9000, "its time " + run.time);
+                local reader = RECORDING_Reader(run);
+                this.check(?reader, "a reader");
+                if (?reader) {
+                    this.check(reader.sampleAt(0), "a sample at 0");
+                    local x0 = reader.x;
+                    this.check(reader.sampleAt(2000), "a sample at 2000");
+                    this.say("position at 2000 ms: " + reader.x + ", " + reader.y + " (from " + x0 + "; a headless OpenEgg may not move the player)");
+                    this.check(!reader.sampleAt(run.time + 100000), "past the end says so");
+                    this.say("flags of the last sample: " + reader.flags + " (won is " + RECORDING_FLAG_WON + ")");
+                    this.check(reader.sampleAt(100), "going back works");
+                    local n = 0;
+                    local events = reader.takeEvents(100000);
+                    if (?events) { foreach (i and e in events) { n += 1; } }
+                    this.say("events: " + n);
+                }
+            }
+            if (?run) {
+                local entry = RECORDING_SaveRun(run);
+                this.check(?entry, "the run is saved: id " + entry.id);
+                this.check(?run.savedID, "it has a savedID");
+                this.check(RECORDING_IsUnsavedBest() == false, "it isn't an unsaved best any more");
+                local best = RECORDING_GetBest(run.key);
+                this.check(?best && best.time <= run.time, "the level has a best, no slower than it");
+                local list = RECORDING_ListRuns(run.key, null);
+                this.check(tableCount(list) >= 1 && list[0].id == entry.id, "it's first in the level's list");
+                this.stage = "saved"; this.ms = 0;
+                return false;
+            }
+            this.say("done: " + this.fails + " failed");
+            this.stage = "done";
+        }
+        if (this.stage == "saved" && this.ms > 3000 && !GAMEUPDATEDATA.isSaveBusy()) {
+            local run = this.run;
+            local list = RECORDING_ListRuns(run.key, null);
+            local back = RECORDING_LoadRun(list[0]);
+            this.check(?back && back.time == run.time, "it loads again with its time");
+            this.check(?back && ?RECORDING_Reader(back), "and reads");
+            this.check(RECORDING_DeleteRun(list[0].id), "it deletes");
+            this.check(tableCount(RECORDING_ListRuns(run.key, null)) == tableCount(list) - 1, "and is gone from the list");
+            this.say("done: " + this.fails + " failed");
+            this.stage = "done";
+        }
+        return false;
+    },
+};
+GAMEUPDATEDATA.registerAction(RTEST);
