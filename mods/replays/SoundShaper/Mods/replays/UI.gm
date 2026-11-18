@@ -1,4 +1,4 @@
-// SoundShaper offline recording: the menus for the replays. Loaded by SoundShaper/Mods/replays/Entry.gm.
+// SoundShaper replays: the menus for the replays. Loaded by SoundShaper/Mods/replays/Entry.gm.
 //
 // - The win screen's replay button (next to the leaderboard's): the run you just finished, to watch, save, or see the
 //   level's saved replays. OK or Retry on a new best you haven't saved asks first.
@@ -828,7 +828,7 @@ global REPLAYS_SetupWinScreen = function(win) {
 
 // ---------------------------------------------------------------------------------------------------------------------
 // The level popup (a community level's, or a campaign level's leaderboard): Replays among the leaderboard's buttons
-// (Prev, Refresh, Next, Replays; Square, as R1 is Next), with Leaderboard refresh; without it, "Square Replays" under
+// (Prev, Next, Refresh, Replays; Square, as R1 is Next), with Leaderboard refresh; without it, "Square Replays" under
 // the popup
 
 // The replays' key and name of the level a popup is of, or null
@@ -868,11 +868,11 @@ global REPLAYS_SetupCommunityPopup = function(popup) {
     local prev = popup.pageLeftButton;
     local next = popup.pageRightButton;
     if (?popup.refreshButton && ?prev && ?next) {
-        // a fourth of the leaderboard's row each: Prev, Refresh, Next, Replays (Leaderboard refresh draws the lines
+        // a fourth of the leaderboard's row each: Prev, Next, Refresh, Replays (Leaderboard refresh draws the lines
         // between as many as leaderboardColumns says)
         local w = popup.RIGHT_PANEL_HALF_WIDTH / 4.0;
         local x0 = popup.PANEL_HALF_WIDTH;
-        local row = { prev, popup.refreshButton, next };
+        local row = { prev, next, popup.refreshButton };
         for (i = 0; i < 3; i += 1) {
             row[i].cx = x0 + w * (i + 0.5);
             row[i].w = w;
@@ -883,8 +883,8 @@ global REPLAYS_SetupCommunityPopup = function(popup) {
             this:pageDraw(drawList);
         };
         popup.leaderboardColumns = 4;
-        next.right = button;
-        button.left = next;
+        popup.refreshButton.right = button;
+        button.left = popup.refreshButton;
         button.up = next.up;
         button.down = next.down;
     } else {

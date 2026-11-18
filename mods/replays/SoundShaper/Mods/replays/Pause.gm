@@ -2,7 +2,7 @@
 // "/"), as the engine finds processes by it. It does nothing but pause the game while it's there, as the pause menu
 // does, for a paused replay.
 
-global SoundShaper_ReplaysPause = function(p) {
+global SoundShaper_Mods_replays_Pause = function(p) {
     return table(
         Process = p,
 

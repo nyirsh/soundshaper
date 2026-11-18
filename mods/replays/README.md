@@ -57,8 +57,8 @@ Not yet: vehicles read some of their buttons from the controller directly, so a 
 | File | |
 | --- | --- |
 | `SoundShaper/Mods/replays/Entry.gm` | Saving replays and playing them back, and the panel; loaded by [Mod core](../mod-core). |
-| `SoundShaper/Replays/UI.gm` | The popups, the lists and the buttons in the game's menus. |
-| `SoundShaper/ReplaysPause.gm` | A process that pauses the game, for a paused replay. |
+| `SoundShaper/Mods/replays/UI.gm` | The popups, the lists and the buttons in the game's menus. |
+| `SoundShaper/Mods/replays/Pause.gm` | A process that pauses the game, for a paused replay. |
 | `Platformer/PauseProcessBase.gm.edit` | Adds Replays to the pause menu, and draws the lines between its buttons for 4 of them. |
 | `Platformer/WinScreenProcessBase.gm.edit` | Adds the replay button to the win screen. |
 | `Platformer/CommunityLevelInfoPopupTableBase.gm.edit` | Adds Square Replays to the community level popup. |

@@ -1,7 +1,7 @@
-// SoundShaper offline recording (the replays mod): keeps the replays you save of your runs in the savedata, from the
+// SoundShaper replays (the replays mod): keeps the replays you save of your runs in the savedata, from the
 // runs the recording mod records, and plays them back with the real player. The menus for them (the win screen's replay
 // button, the pause menu's Replays, the lists, the level popups' Replays and the settings menu's) are in
-// SoundShaper/Replays/UI.gm. See this mod's README.md.
+// SoundShaper/Mods/replays/UI.gm. See this mod's README.md.
 //
 // Loaded by mod-core (SoundShaper/Mods/<id>/Entry.gm), once the game is set up, after the recording mod's script.
 
@@ -569,7 +569,7 @@ if (!?REPLAYS) {
             }
             if (paused) {
                 // a process that pauses the game, as the pause menu is (the level's physics stop, not just its things)
-                local proc = GameSystem.runProcess("SoundShaper_ReplaysPause");
+                local proc = GameSystem.runProcess("SoundShaper_Mods_replays_Pause");
                 if (!?proc) {
                     this.log("couldn't pause: its process didn't start");
                     return;
@@ -1775,7 +1775,7 @@ global REPLAYS_GetLastRun = function() {
     return REPLAYS.lastRun;
 };
 
-GameMonkeyScript.loadScript("SoundShaper/Replays/UI.gm");
+GameMonkeyScript.loadScript("SoundShaper/Mods/replays/UI.gm");
 
 // Draws the replay's panels (called from Platformer/Main.gm, with the level's overlays)
 global REPLAYS_DrawOverlay = function(drawList) {
