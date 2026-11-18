@@ -14,7 +14,7 @@ A mod that uses it lists both core mods in its `mod.json`:
 "dependencies": ["mod-core", "server-api-client"]
 ```
 
-It ships a script at `SoundShaper/Mods/<its id>/Entry.gm`, which [Mod core](../mod-core/README.md) loads when the game starts, so it doesn't need to edit any game file:
+It ships a script at `SoundShaper/Mods/<its id>/Main.gm`, which [Mod core](../mod-core/README.md) loads when the game starts, so it doesn't need to edit any game file:
 
 ```gm
 SERVERAPI_OnLogin({

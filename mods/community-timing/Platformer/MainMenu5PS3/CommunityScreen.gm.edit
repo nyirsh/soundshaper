@@ -1,4 +1,4 @@
-# community-timing: runs the benchmark (SoundShaper/Mods/community-timing/Entry.gm) from the community screen of the PS3, PS4
+# community-timing: runs the benchmark (SoundShaper/Mods/community-timing/Main.gm) from the community screen of the PS3, PS4
 # and Vita TV (MainMenu5PS3) every frame, before the screen's own update, as MainMenu5/CommunityScreen.gm.edit does for
 # the PS Vita's: it watches for SELECT + L + R and drives the screen while it runs.
 @@ after any-indent

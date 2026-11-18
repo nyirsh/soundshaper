@@ -2,7 +2,7 @@
   "name": "Next Album Level",
   "id": "next-album-level",
   "version": 3,
-  "changelog": "Its script moved into a folder of its own, SoundShaper/Mods/next-album-level/Entry.gm.",
+  "changelog": "Its script moved into a folder of its own, SoundShaper/Mods/next-album-level/Main.gm.",
   "author": "turecross321",
   "description": "A Next button on the win screen of a level in an album (a story record's track, or a community album's level), which starts the album's next level. A community album's next level is downloaded while the win screen shows, so that Next starts it straight away, but not when you replay a level (Retry), so going for a better score doesn't download it again and again, nor while you look through a leaderboard that has pages left to load.",
   "category": "qol",

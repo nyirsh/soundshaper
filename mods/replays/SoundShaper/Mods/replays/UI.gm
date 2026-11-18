@@ -1,4 +1,4 @@
-// SoundShaper replays: the menus for the replays. Loaded by SoundShaper/Mods/replays/Entry.gm.
+// SoundShaper replays: the menus for the replays. Loaded by SoundShaper/Mods/replays/Main.gm.
 //
 // - The win screen's replay button (next to the leaderboard's): the run you just finished, to watch, save, or see the
 //   level's saved replays. OK or Retry on a new best you haven't saved asks first.

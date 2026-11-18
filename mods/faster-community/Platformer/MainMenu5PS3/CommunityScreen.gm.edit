@@ -1,5 +1,5 @@
 # faster-community: the community screen of the PS3, PS4 and Vita TV (MainMenu5PS3). What makes it faster is in
-# SoundShaper/Mods/faster-community/Entry.gm (loaded by mod-core); these are its hooks into this screen, as
+# SoundShaper/Mods/faster-community/Main.gm (loaded by mod-core); these are its hooks into this screen, as
 # MainMenu5/CommunityScreen.gm.edit has them for the PS Vita's (whose slides, paging and page callbacks are its own).
 
 # Each frame of the screen: what the level info popup will ask for, for the page shown (FASTERCOMMUNITY_InfoTick), and

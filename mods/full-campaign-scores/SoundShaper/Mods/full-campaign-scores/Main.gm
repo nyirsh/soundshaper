@@ -5,7 +5,7 @@
 // (~record:%2F~level:<id>), with the deaths, completion, play time and gold too. This posts campaign levels' records the
 // same way, to ~record:%2F~level:<name>, which a server that has the campaign levels as levels takes as it takes the others.
 //
-// Loaded by mod-core (SoundShaper/Mods/<id>/Entry.gm), once the game is set up.
+// Loaded by mod-core (SoundShaper/Mods/<id>/Main.gm), once the game is set up.
 
 global FULLCAMPAIGNSCORES_PREFIX = "global/~campaign:";
 

@@ -8,6 +8,6 @@
   "platforms": ["ps3", "psvita", "ps4", "rpcs3", "openegg"],
   "entities": [],
   "dependencies": ["mod-core", "toast"],
-  "changelog": "Its script moved into a folder of its own, SoundShaper/Mods/autologin/Entry.gm.",
+  "changelog": "Its script moved into a folder of its own, SoundShaper/Mods/autologin/Main.gm.",
   "repositoryUrl": "https://gitlab.com/soundshaper/soundshaper"
 }

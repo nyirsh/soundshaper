@@ -7,6 +7,6 @@
   "category": "library",
   "platforms": ["ps3", "psvita", "ps4", "rpcs3", "openegg"],
   "entities": [],
-  "changelog": "A mod's script is loaded from SoundShaper/Mods/<its id>/Entry.gm, a folder of its own, instead of SoundShaper/Mods/<its id>.gm.",
+  "changelog": "A mod's script is loaded from SoundShaper/Mods/<its id>/Main.gm, a folder of its own, instead of SoundShaper/Mods/<its id>.gm.",
   "repositoryUrl": "https://gitlab.com/soundshaper/soundshaper"
 }

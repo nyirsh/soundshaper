@@ -3,7 +3,7 @@
 // button, the pause menu's Replays, the lists, the level popups' Replays and the settings menu's) are in
 // SoundShaper/Mods/replays/UI.gm. See this mod's README.md.
 //
-// Loaded by mod-core (SoundShaper/Mods/<id>/Entry.gm), once the game is set up, after the recording mod's script.
+// Loaded by mod-core (SoundShaper/Mods/<id>/Main.gm), once the game is set up, after the recording mod's script.
 
 // ---------------------------------------------------------------------------------------------------------------------
 // The savedata: each saved replay is a file of its own (ghost_<id>.json.z), and an index (ghosts_index.json.z) lists

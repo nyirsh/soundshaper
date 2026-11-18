@@ -9,6 +9,6 @@
   "entities": [],
   "dependencies": ["mod-core", "toast"],
   "screenshots": ["screenshots/1.png"],
-  "changelog": "Its script moved into a folder of its own, SoundShaper/Mods/mod-status-toast/Entry.gm.",
+  "changelog": "Its script moved into a folder of its own, SoundShaper/Mods/mod-status-toast/Main.gm.",
   "repositoryUrl": "https://gitlab.com/soundshaper/soundshaper"
 }
