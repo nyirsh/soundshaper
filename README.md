@@ -95,11 +95,12 @@ ux0:data/soundshaper/
 
 A mod without a `mod.json`, or with one that is not valid JSON, leaves out a required field, or has a field that is wrong, is still listed, but in red with what is wrong, and can't be chosen.
 
-When mods are installed, the archive gets a `mods.json` with the ones that were applied, in the order they were applied, for the game to read. `generated_by` says which SoundShaper made it, and its version:
+When mods are installed, the archive gets a `mods.json` with the ones that were applied, in the order they were applied, for the game to read. `generated_by` says which SoundShaper made it, and its version, and `platform` the platform it installed for (`psvita`; another installer says its own, such as `rpcs3` or `openegg`, which the game can't tell from a PS3 itself):
 
 ```json
 {
   "generated_by": "SoundShaper 1.30",
+  "platform": "psvita",
   "mods": [
     { "name": "Debug menu plus", "id": "debug-menu-plus", "version": 1, "author": "nyirsh", "description": "...", "category": "debug", "platforms": ["psvita"], "entities": [], "dependencies": [] },
     { "name": "Developer tools", "id": "dev-tools", "version": 1, "author": "nyirsh", "description": "...", "category": "debug", "platforms": ["psvita"], "entities": [], "dependencies": ["debug-menu-plus"] }

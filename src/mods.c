@@ -543,6 +543,7 @@ int mods_make_json(const mod_info *mods, int count, buf *out)
 {
     int first = 1;
     if (buf_set(out, "", 0) < 0 || append_text(out, "{\n  \"generated_by\": ") < 0 || append_json_string(out, MODS_GENERATOR) < 0 ||
+        append_text(out, ",\n  \"platform\": ") < 0 || append_json_string(out, MODS_PLATFORM) < 0 ||
         append_text(out, ",\n  \"mods\": [") < 0)
         return -1;
     /* In the order they were applied */

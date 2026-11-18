@@ -86,6 +86,39 @@ global MODCORE_GetGeneratedBy = function() {
     return null;
 };
 
+// The platform the game runs on, as mod.json's "platforms" name them: "psvita", "ps3", "ps4", "rpcs3" or "openegg". The
+// installer says it in mods.json ("platform"), as only it can tell RPCS3 and OpenEgg from a PS3 (they run the PS3's
+// scripts); without it, it's the console the game says it is (a PS TV is "psvita").
+global MODCORE_GetPlatform = function() {
+    local list = MODCORE_GetList();
+    if (?list && ?list.platform && typeName(list.platform) == "string" && list.platform != "") {
+        return list.platform;
+    }
+    local os = SYSTEM_GetOSID();
+    if (os == OSID_NGP || os == OSID_VITATV) {
+        return "psvita";
+    }
+    if (os == OSID_PS3) {
+        return "ps3";
+    }
+    if (os == OSID_PS4) {
+        return "ps4";
+    }
+    return "pc";
+};
+
+// A platform (MODCORE_GetPlatform()'s, or that one) for people: "PS Vita", "PS3", "PS4", "RPCS3", "OpenEgg"
+global MODCORE_GetPlatformName = function(platform) {
+    if (!?platform) {
+        platform = MODCORE_GetPlatform();
+    }
+    local names = { psvita = "PS Vita", ps3 = "PS3", ps4 = "PS4", rpcs3 = "RPCS3", openegg = "OpenEgg", pc = "PC" };
+    if (?names[platform]) {
+        return names[platform];
+    }
+    return "" + platform;
+};
+
 // A mod's status: a short line on how it is doing ("Connected", "3 messages waiting"), shown in the Mods list. Text, or
 // null to have none. Any mod can set its own, whenever it likes. Each change is also logged as "<id>: <status>", with
 // print as well as trace, as only print reaches the TTY log (RPCS3's TTY.log)

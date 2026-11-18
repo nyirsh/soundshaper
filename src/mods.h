@@ -95,13 +95,17 @@ int mods_read_installed(const char *path, mod_info *mods, int count, char *missi
 
 /*
  * The mods the last build applied, in the order it applied them, as the JSON the game's mod list reads, saying what made it:
- *   { "generated_by": MODS_GENERATOR, "mods": [ { "name": ..., "id": ..., "version": ..., "author": ..., "description": ..., "category": ...,
+ *   { "generated_by": MODS_GENERATOR, "platform": MODS_PLATFORM, "mods": [ { "name": ..., "id": ..., "version": ..., "author": ..., "description": ..., "category": ...,
  *                 "platforms": [...], "entities": [...], "dependencies": [...], "repositoryUrl": ... (when it has one) }, ... ] }
  */
 int mods_make_json(const mod_info *mods, int count, buf *out);
 
 /* The same JSON as the installed list, at path: 0, or -1 when it cannot be written */
 int mods_write_installed(const char *path, const mod_info *mods, int count);
+
+/* The platform the mods are installed for, as mods.json says in "platform" (one of mod.json's "platforms"), so the game's
+ * scripts know it where they can't tell themselves (RPCS3 and OpenEgg run the PS3's scripts). This app installs for the Vita. */
+#define MODS_PLATFORM "psvita"
 
 /* What made the mods.json, as it says in "generated_by": the app and its version (CMake gives it; a build without, just the app) */
 #ifdef SOUNDSHAPER_VERSION

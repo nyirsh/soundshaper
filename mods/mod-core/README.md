@@ -30,6 +30,8 @@ Because these scripts are new files rather than edits, any number of mods can ha
 | `MODCORE_IsInstalled(id)` | Whether it is installed. |
 | `MODCORE_GetGeneratedBy()` | What wrote `mods.json` (e.g. `"SoundShaper 1.30"`), or `null`. |
 | `MODCORE_GetList()` | The whole of `mods.json` as SoundShaper wrote it, or `null` if there is none. |
+| `MODCORE_GetPlatform()` | The platform the game runs on, as `mod.json`'s `platforms` name them: `"psvita"`, `"ps3"`, `"ps4"`, `"rpcs3"` or `"openegg"`. The installer says it in `mods.json`'s `"platform"` (only it can tell RPCS3 and OpenEgg from a PS3, as they run the PS3's scripts); without that, it's the console the game says it is. |
+| `MODCORE_GetPlatformName(platform)` | A platform for people (`"PS Vita"`, `"RPCS3"`...): that one, or the game's for `null`. |
 
 An entry has the mod's `name`, `id`, `version`, `author`, `description`, `category`, `platforms`, `entities` and `dependencies`, as in its `mod.json`. A `mods.json` from an older SoundShaper may not have all of them, so check with `?` first.
 
