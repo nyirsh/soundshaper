@@ -1,0 +1,6 @@
+# remember-completions: the level has been won, so remember it (before the cheat flag is cleared)
+@@ before any-indent
+DONTPOSTBECAUSEYOUCHEATED = null;
+@@ insert
+REMEMBERCOMPLETIONS_OnWin(this); // remember-completions
+@@ end

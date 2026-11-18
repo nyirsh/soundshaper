@@ -1,0 +1,6 @@
+# remember-completions: when a level is saved, it stays completed only if what is in it hasn't changed
+@@ after any-indent
+entry.audioSize = audioRequest.getSize();
+@@ insert
+REMEMBERCOMPLETIONS_OnSave(entry); // remember-completions
+@@ end

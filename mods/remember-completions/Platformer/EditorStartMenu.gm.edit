@@ -1,0 +1,26 @@
+# remember-completions: the tempo and the transposition are in the level too (the title is not, though it too marks the
+# level as changed)
+
+@@ after any-indent
+BPMButton.increment = function(){
+@@ insert
+REMEMBERCOMPLETIONS_Edited(); // remember-completions
+@@ end
+
+@@ after any-indent
+BPMButton.decrement = function(){
+@@ insert
+REMEMBERCOMPLETIONS_Edited(); // remember-completions
+@@ end
+
+@@ after any-indent
+transposeButton.increment = function(){
+@@ insert
+REMEMBERCOMPLETIONS_Edited(); // remember-completions
+@@ end
+
+@@ after any-indent
+transposeButton.decrement = function(){
+@@ insert
+REMEMBERCOMPLETIONS_Edited(); // remember-completions
+@@ end

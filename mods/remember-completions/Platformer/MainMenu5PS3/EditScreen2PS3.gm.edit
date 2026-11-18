@@ -1,0 +1,7 @@
+# remember-completions: a completed level's picture gets the checkmark in its top right corner, as a community level's does
+@@ after any-indent
+this.cassetteTexture
+);
+@@ insert
+REMEMBERCOMPLETIONS_DrawBadge(this, drawList); // remember-completions
+@@ end

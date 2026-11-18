@@ -1,0 +1,12 @@
+{
+  "name": "Remember completions",
+  "id": "remember-completions",
+  "version": 1,
+  "author": "turecross321",
+  "description": "Remembers which of your own levels you have completed. A completed level has a checkmark in the corner of its picture on the editor menu, as community levels do, and Publish (or Update) on its page publishes it straight away, without playing it again. Renaming a level keeps it completed; changing what's in it doesn't.",
+  "category": "qol",
+  "platforms": ["ps3", "psvita", "ps4", "rpcs3", "openegg"],
+  "entities": [],
+  "dependencies": ["mod-core"],
+  "repositoryUrl": "https://gitlab.com/soundshaper/soundshaper"
+}

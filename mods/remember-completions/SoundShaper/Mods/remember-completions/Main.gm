@@ -1,0 +1,412 @@
+// SoundShaper remember completions (the remember-completions mod): remembers which of your own levels you have completed.
+//
+// A level you made has to be completed before it can be published. The game remembers that only while its win screen is
+// up. Here it is kept in the level's entry in the list of your levels (myLevels/toc.json), as "completed": the run packed
+// into a score (Watermelon_PackScore of its notes and time; the best run of the level's), and "completedDeaths". It is
+// shown as a checkmark on the editor menu, and lets Publish publish the level without playing it again, with that run as
+// the record the win screen would have posted.
+//
+// A level stays completed when it is renamed, or copied, but not when what is in it changes. What is in it is whatever the
+// editor makes an undo event of, and the tempo and the transposition: each of these counts an edit (REMEMBERCOMPLETIONS_Edited).
+// When a level is saved after edits, it is still completed only if it was won with those same edits, in the editor's
+// playtest; otherwise it isn't. A save without edits (the title, say) leaves it as it was.
+
+global REMEMBERCOMPLETIONS = {
+    edits = 0,          // how many edits have been made (to any level) since the game started
+    saved = 0,          // the count when the level in the editor was loaded, or last saved
+    won = null,         // the count when the editor's playtest was won with edits not yet saved, or null
+    wonRun = null,      // and its run, { score, deaths }
+    badge = null,       // the corner's shape, { shape, width, height, y }
+    checkmark = null,   // the checkmark's texture
+    saving = false      // the list of levels is waiting to be saved
+};
+
+global REMEMBERCOMPLETIONS_Log = function(text) {
+    GameSystem.trace("remember-completions: " + text);
+    print("remember-completions: " + text);
+};
+
+// ======================================================================================================================
+// remembering
+
+// the level in the editor has been changed, in a way that is in the level (see UndoRedoHelper.gm.edit)
+global REMEMBERCOMPLETIONS_Edited = function() {
+    REMEMBERCOMPLETIONS.edits += 1;
+};
+
+// the editor has started, with its level as it was saved
+global REMEMBERCOMPLETIONS_EditorStarted = function() {
+    REMEMBERCOMPLETIONS.saved = REMEMBERCOMPLETIONS.edits;
+    REMEMBERCOMPLETIONS.won = null;
+    REMEMBERCOMPLETIONS.wonRun = null;
+};
+
+// saves the list of your levels once the game isn't saving anything else
+global REMEMBERCOMPLETIONS_SaveList = function() {
+    if (REMEMBERCOMPLETIONS.saving) {
+        return;
+    }
+    REMEMBERCOMPLETIONS.saving = true;
+    GAMEUPDATEDATA.registerAction({
+        update = function(msElapsed) {
+            if (GAMEUPDATEDATA.isSaveBusy()) {
+                return false;
+            }
+            GetMyLevelsTOC().save();
+            GAMEUPDATEDATA.startSave(null);
+            REMEMBERCOMPLETIONS.saving = false;
+            return true;
+        }
+    });
+};
+
+// whether run a (a packed score) is better than b: more notes, then less time
+global REMEMBERCOMPLETIONS_IsBetter = function(a, b) {
+    local ta = {};
+    local tb = {};
+    Watermelon_UnpackScore(a + "", ta);
+    Watermelon_UnpackScore(b + "", tb);
+    if (ta.tokens != tb.tokens) {
+        return ta.tokens > tb.tokens;
+    }
+    return ta.time < tb.time;
+};
+
+// the level has been completed with this run ({ score, deaths }); its best run is the one that is kept
+global REMEMBERCOMPLETIONS_MarkCompleted = function(entry, run) {
+    if (?entry.completed && !REMEMBERCOMPLETIONS_IsBetter(run.score, entry.completed)) {
+        return;
+    }
+    entry.completed = run.score;
+    entry.completedDeaths = run.deaths;
+    REMEMBERCOMPLETIONS_Log("level " + entry.index + " completed, score " + run.score);
+    REMEMBERCOMPLETIONS_SaveList();
+};
+
+// a level you made has been won, from the win screen (winProc: its process; not one that was played with a cheat)
+global REMEMBERCOMPLETIONS_OnWin = function(winProc) {
+    global DONTPOSTBECAUSEYOUCHEATED;
+    if (?DONTPOSTBECAUSEYOUCHEATED && DONTPOSTBECAUSEYOUCHEATED) {
+        return;
+    }
+    local data = SAVEDATAHELPER_GetLevelData();
+    if (!?data || !?data.canPublish) {
+        return; // not one of your own levels
+    }
+    local stats = GameSystem.getProcess("Platformer_StatsProcess");
+    if (!?stats) {
+        return;
+    }
+    local entry = null;
+    if (?data.baseFilename) {
+        entry = GetMyLevelsTOC().find(data.baseFilename);
+    }
+    local run = null;
+    if (data.mode == "play") {
+        run = {
+            score = Watermelon_PackScore(stats.Level.notesBanked, MATH_INT(stats.Level.elapsedTime)),
+            deaths = stats.Level.deaths
+        };
+        if (?entry) {
+            REMEMBERCOMPLETIONS_MarkCompleted(entry, run);
+        }
+    } else if (data.mode == "edit") {
+        // a playtest in the editor, which the publishing from the win screen takes as the level's run too
+        run = {
+            score = Watermelon_PackScore(winProc.notesCollected, MATH_INT(stats.Editor.elapsedPlayTestTime)),
+            deaths = stats.Editor.deathsPlayTest
+        };
+        // with edits that aren't saved, it is the level as it will be saved (if it isn't changed again before that);
+        // without, it is the level as it is saved
+        if (REMEMBERCOMPLETIONS.edits == REMEMBERCOMPLETIONS.saved && ?entry) {
+            REMEMBERCOMPLETIONS_MarkCompleted(entry, run);
+        } else {
+            REMEMBERCOMPLETIONS.won = REMEMBERCOMPLETIONS.edits;
+            REMEMBERCOMPLETIONS.wonRun = run;
+        }
+    }
+};
+
+// a level of yours is being saved from the editor (see Main.gm.edit): what is saved with it is its entry
+global REMEMBERCOMPLETIONS_OnSave = function(entry) {
+    local r = REMEMBERCOMPLETIONS;
+    if (r.edits == r.saved) {
+        return; // nothing in the level has changed (its title may have)
+    }
+    if (?r.won && r.won == r.edits) {
+        // won with the edits that are saved now
+        entry.completed = r.wonRun.score;
+        entry.completedDeaths = r.wonRun.deaths;
+    } else {
+        if (?entry.completed) {
+            REMEMBERCOMPLETIONS_Log("level " + entry.index + " changed, no longer completed");
+        }
+        entry.completed = null;
+        entry.completedDeaths = null;
+    }
+    r.saved = r.edits;
+};
+
+// ======================================================================================================================
+// the checkmark on the editor menu
+
+// a completed level's picture's top right corner, as the community screen draws a completed level's (the game's
+// COMMONCOMMUNITYSTUFF_DrawLevelCompleteIndicatorOnScreenshot, which needs that screen). Drawn within a panel, at the
+// middle of its tape
+global REMEMBERCOMPLETIONS_DrawBadge = function(panel, drawList) {
+    if (!?panel.entry || !?panel.entry.completed) {
+        return;
+    }
+    local screen = panel.parent;
+    if (!?screen.screenshotWidth || !?screen.screenshotHeight) {
+        return;
+    }
+    local r = REMEMBERCOMPLETIONS;
+    local w = screen.screenshotWidth;
+    local h = screen.screenshotHeight;
+    local y = 0.0;
+    if (?screen.screenshotYPos) {
+        y = screen.screenshotYPos;
+    }
+    local len = h * (0.3 + 0.18);
+    local radius = (len * (0.3 + 0.18)) / 2.0;
+    local offset = radius * 1.12;
+    local right = w / 2.0;
+    local top = y + h / 2.0;
+    if (!?r.badge || r.badge.width != w || r.badge.height != h || r.badge.y != y) {
+        local shape = Video.beginShape(SHAPETYPE_TRIANGLES);
+        shape.plotVertex(right, top - len, 0);
+        shape.plotVertex(right, top, 0);
+        shape.plotVertex(right - len, top, 0);
+        shape.endShape();
+        r.badge = { shape = shape, width = w, height = h, y = y };
+    }
+    if (!?r.checkmark) {
+        r.checkmark = Video.getTexture("Platformer/images/MainMenu/checkmark.png", FILEHELPER_AREA_GAMEDATA);
+    }
+    drawList.pushAttributes();
+    drawList.pushMatrix();
+    drawList.translate(0, 0, ZINCER);
+    drawList.setInterpolatedColour(1.0, "cory_white", "cory_grey");
+    drawList.drawShape(r.badge.shape);
+    drawList.translate(right - offset, top - offset, ZINCER);
+    drawList.setInterpolatedColour(1.0, "cory_yellow", "cory_grey");
+    drawList.drawTextureByHandle(
+        -radius, -radius,
+        +radius, -radius,
+        +radius, +radius,
+        -radius, +radius,
+        r.checkmark
+    );
+    drawList.popMatrix();
+    drawList.popAttributes();
+};
+
+// ======================================================================================================================
+// publishing from the menu
+
+// the popup that shows while a level is published, and then whether it was (cbd: { isPublished, publishFailed, isFeatured },
+// which the publishing sets when it is done). As the win screen's (WINSCREEN_createPublishPopup), which isn't loaded
+// unless a level has been won
+global REMEMBERCOMPLETIONS_PublishPopup = function(cbd) {
+    return {
+        width = SW * 4 * 8,
+        titleTable = {
+            text = _("Publishing")
+        },
+        bodyTable = {
+            {
+                type = "text",
+                text = _("Your level is being published. Please wait...")
+            },
+            {
+                type = "function",
+                height = 0,
+                cbd = cbd,
+                minTime = 2000,
+                update = function(msElapsed) {
+                    if (this.minTime > 0) {
+                        this.minTime -= msElapsed;
+                    }
+                    if (!this.cbd.isPublished || this.minTime > 0 || ?this.cbd.shown) {
+                        return;
+                    }
+                    this.cbd.shown = true;
+                    local result = null;
+                    if (!this.cbd.publishFailed) {
+                        result = {
+                            width = SW * 4 * 8,
+                            titleTable = { text = _("Publish Successful") },
+                            bodyTable = { { type = "text", text = _("The level has been published to the server.") } },
+                            buttonTable = { { text = _("Ok"), button = JOYSTICK0_ACCEPT, data = {} } }
+                        };
+                    } else {
+                        local body = null;
+                        if (this.cbd.isFeatured) {
+                            body = _("Congratulations! This level has been featured in the Community Milkcrate!  Unfortunately, it can't be modified now but you may make a copy of this level and republish it as a new track.");
+                        } else {
+                            body = _("The level failed to publish, please try again.");
+                        }
+                        result = {
+                            width = SW * 4 * 8,
+                            titleTable = { text = _("Publish Failed") },
+                            bodyTable = { { type = "text", text = body } },
+                            buttonTable = { { text = _("Ok"), button = JOYSTICK0_ACCEPT, data = {} } }
+                        };
+                    }
+                    this.parent.addPopup(result);
+                    this.parent.setSlideTarget(-1, 0);
+                    this.parent.endCurrentPopup();
+                }
+            }
+        }
+    };
+};
+
+// the level was published (levelID and uploadID are null when it wasn't), as callback_winScreenPublishAndPostRecord
+// handles it, with the completed run as its record
+global REMEMBERCOMPLETIONS_Published = function(cbd, levelID, uploadID) {
+    if (!?levelID || !?uploadID) {
+        cbd.publishFailed = true;
+        cbd.isPublished = true;
+        return;
+    }
+    local toc = GetMyLevelsTOC();
+    local entry = toc.find(cbd.baseFilename);
+    entry.publishedLevelID = levelID;
+    entry.publishedUploadID = uploadID;
+    toc.save();
+    local started = GAMEUPDATEDATA.startSave({
+        cbd = cbd,
+        entry = entry,
+        levelID = levelID,
+        uploadID = uploadID,
+        execute = function(success) {
+            if (?success && !success) {
+                this.cbd.publishFailed = true;
+                this.cbd.isPublished = true;
+                return;
+            }
+            Watermelon_FeaturedLevel_Post(null, null, 1, this.levelID + "/~version:" + this.uploadID);
+            // the level's run, as the win screen posts it: the record (and so the leaderboard's first score)
+            if (?this.entry.completed && OnlineCoordinator_IsOnline()) {
+                local score = {};
+                Watermelon_UnpackScore(this.entry.completed + "", score);
+                local deaths = 0;
+                if (?this.entry.completedDeaths) {
+                    deaths = this.entry.completedDeaths;
+                }
+                Watermelon_Record_Post(function() {}, null, 1, this.levelID, {
+                    date = SYSTEM_getUNIXTimestamp(),
+                    score = this.entry.completed,
+                    tokenCount = score.tokens,
+                    playTime = score.time,
+                    deaths = deaths,
+                    completed = 1,
+                    golded = 2
+                });
+            }
+            local webLevelUrl = "http://www.soundshapesgame.com/level/" + this.entry.publishedLevelID;
+            local imgIndex = GameSystem.getRandomInteger(1, 20);
+            local baseImgUrl = "https://s3.amazonaws.com/soundshapes-activitystream/levels/ugc_";
+            local smallImgUrl = baseImgUrl + imgIndex + "_small.png";
+            local largeImgUrl = baseImgUrl + imgIndex + "_large.png";
+            local message = null;
+            if (SYSTEM_GetOSID() == OSID_PS4) {
+                message = { "$USER_NAME_OR_ID %1", {_("published '%1'"), {untranslated = this.entry.title}}};
+            } else {
+                message = {_("published '%1'"), {untranslated = this.entry.title}};
+            }
+            Network_ActivityStreamPost(3, message, _("$USER_NAME_OR_ID published $STORY_COUNT tracks"), webLevelUrl, smallImgUrl, largeImgUrl);
+            this.cbd.publishFailed = false;
+            this.cbd.isPublished = true;
+        }
+    });
+    if (!started) {
+        cbd.publishFailed = true;
+        cbd.isPublished = true;
+    }
+};
+
+// as callback_getLatestToPublish: what the server has of a level published before, so that it is updated
+global REMEMBERCOMPLETIONS_GotLatest = function(cbd, result, errCode) {
+    local entry = GetMyLevelsTOC().find(cbd.baseFilename);
+    if (errCode == 403 || errCode == 404) {
+        // gone from the server: published as a new level
+        entry.publishedLevelID = null;
+        entry.publishedUploadID = null;
+        errCode = 0;
+    } else if (errCode == 0) {
+        local results = {};
+        Watermelon_ParseLevelObjectString(result.id, results);
+        entry.publishedUploadID = results.uploadId;
+    }
+    if (errCode != 0) {
+        cbd.publishFailed = true;
+        cbd.isPublished = true;
+        return;
+    }
+    REMEMBERCOMPLETIONS_Send(cbd, entry);
+};
+
+global REMEMBERCOMPLETIONS_Send = function(cbd, entry) {
+    if (!SAVEDATAHELPER_PrepareLevelPublish(REMEMBERCOMPLETIONS_Published, cbd, 10, entry, entry.title, "This is a description", entry.publishedLevelID, entry.publishedUploadID)) {
+        REMEMBERCOMPLETIONS_Log("publish request not sent");
+        REMEMBERCOMPLETIONS_Published(cbd, null, null);
+    }
+};
+
+// Publish (or Update) on a completed level's page: asks, and publishes it as the win screen's Publish does. Signs in first if
+// the game is offline
+global REMEMBERCOMPLETIONS_Publish = function(entry) {
+    if (!?RunLoginPopup) {
+        GameMonkeyScript.loadScript("Platformer/LoginPopup.gm");
+    }
+    if (OnlineCoordinator_IsOnline() && !OnlineCoordinator_HasChatPermissions()) {
+        GenericOkDialogProcess(_("Sound Shapes"), _("User Generated Content is disabled on your PlayStation{(R)}Network account due to chat restrictions."), _("Ok"), {});
+        return;
+    }
+    if (!OnlineCoordinator_IsOnline()) {
+        RunLoginPopup(
+            {
+                index = entry.index,
+                execute = function() {
+                    local e = GetMyLevelsTOC().find(this.index);
+                    if (?e) {
+                        REMEMBERCOMPLETIONS_Publish(e);
+                    }
+                }
+            },
+            {
+                execute = function() {}
+            }
+        );
+        return;
+    }
+    local cbd = {
+        baseFilename = entry.index,
+        isPublished = false,
+        publishFailed = true,
+        isFeatured = false
+    };
+    local yesData = {
+        cbd = cbd,
+        publishPopupTable = REMEMBERCOMPLETIONS_PublishPopup(cbd),
+        execute = function() {
+            this.parent.addPopup(this.publishPopupTable);
+            local e = GetMyLevelsTOC().find(this.cbd.baseFilename);
+            if (?e.publishedLevelID) {
+                if (!Watermelon_GetSnapshot(REMEMBERCOMPLETIONS_GotLatest, this.cbd, 10, e.publishedLevelID)) {
+                    REMEMBERCOMPLETIONS_Published(this.cbd, null, null);
+                }
+            } else {
+                REMEMBERCOMPLETIONS_Send(this.cbd, e);
+            }
+        }
+    };
+    if (?entry.publishedLevelID) {
+        GenericYesNoProcess(_("Confirm Publish"), _("Are you sure you want to update and overwrite the published level with this version?  This cannot be undone."), _("Yes"), _("No"), yesData, {});
+    } else {
+        GenericYesNoProcess(_("Confirm Publish"), _("Are you sure you would like to share this level online?"), _("Yes"), _("No"), yesData, {});
+    }
+};

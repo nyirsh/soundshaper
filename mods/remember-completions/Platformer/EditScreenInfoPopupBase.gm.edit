@@ -1,0 +1,9 @@
+# remember-completions: Publish (or Update) on a completed level's page publishes it, instead of asking to play it
+@@ after any-indent
+this.publishButton.onButtonRelease = function() {
+@@ insert
+if (?this.parent.panel.entry.completed && !this.parent.editProc.parentProc.isExiting()) {
+    REMEMBERCOMPLETIONS_Publish(this.parent.panel.entry); // remember-completions
+    return true;
+}
+@@ end

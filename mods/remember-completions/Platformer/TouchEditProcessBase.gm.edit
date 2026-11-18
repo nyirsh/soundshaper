@@ -1,0 +1,6 @@
+# remember-completions: the editor has started, with the level as it is saved
+@@ after any-indent
+this.undoRedoHelper = UNDOREDOHELPER();
+@@ insert
+REMEMBERCOMPLETIONS_EditorStarted(); // remember-completions
+@@ end

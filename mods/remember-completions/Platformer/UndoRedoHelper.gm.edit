@@ -1,0 +1,19 @@
+# remember-completions: every change to what is in a level (a new, undone or redone edit) is counted
+
+@@ after any-indent
+retval.undoLast = function(){
+@@ insert
+REMEMBERCOMPLETIONS_Edited(); // remember-completions
+@@ end
+
+@@ after any-indent
+retval.redoLast = function(){
+@@ insert
+REMEMBERCOMPLETIONS_Edited(); // remember-completions
+@@ end
+
+@@ after any-indent
+this.hasChanges = true;
+@@ insert
+REMEMBERCOMPLETIONS_Edited(); // remember-completions
+@@ end

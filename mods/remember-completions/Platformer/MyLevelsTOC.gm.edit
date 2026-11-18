@@ -1,0 +1,8 @@
+# remember-completions: keep a level's "completed" in the list of your levels (the game saves only the fields it names)
+@@ find any-indent
+audioSize=t.audioSize
+@@ replace
+audioSize=t.audioSize,
+completed=t.completed,
+completedDeaths=t.completedDeaths
+@@ end
