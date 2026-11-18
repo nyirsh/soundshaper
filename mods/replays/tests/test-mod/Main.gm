@@ -46,6 +46,8 @@ global GTEST = {
             return false;
         }
         if (this.stage == "menulist" && this.ms > 1500) {
+            global DONT_PRESS_X;
+            DONT_PRESS_X = true; // nobody here to press X after the level loads
             this.press(0);
             this.stage = "loading"; this.ms = 0;
             return false;

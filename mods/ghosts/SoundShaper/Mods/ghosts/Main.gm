@@ -1,0 +1,922 @@
+// SoundShaper ghost (the ghost mod): while a level is played, draws a circle for each ghost, following a run that Recording
+// has, with the name of who played it and what on over it ("turecross321 (PS Vita)"). Which run it is comes from a source:
+// the loading screen's "Comparing to" choice (left and right), see GHOST_AddSource. See this mod's README.md.
+//
+// A source gives a list of runs (any number: it can follow several at once, and the runs of other players when there is a
+// way to get them), so nothing here is made for one ghost.
+//
+// Loaded by mod-core (SoundShaper/Mods/<id>/Main.gm), once the game is set up, after the recording mod's script.
+
+global GHOST;
+if (!?GHOST) {
+    GHOST = {
+        ID = "ghosts",
+        NEAR_CELLS = 0.75,      // a ghost this close to the player is drawn fainter, not to hide it
+        NEAR_ALPHA = 0.35,
+        RETRY_MS = 1000,        // how often a source that gave nothing is asked again (the saved runs may not be read yet)
+        RETRIES = 5,
+
+        sources = {},           // the choices, from 0: { id, name, fn }
+        nsources = 0,
+        choice = 0,             // which one is chosen (it stays chosen while the game runs)
+        proc = null,            // the level being played (its Platformer_Main)
+        key = null,             // its key (RECORDING_GetCurrentKey)
+        lastT = 0,
+        ghosts = {},            // the ghosts, from 0: { ref, replay, reader, label, alpha, live }
+        nghosts = 0,
+        cache = {},             // saved runs loaded, by their entry's id, for this level
+        retryMs = 0,
+        retries = 0,
+        overlay = null,         // the shapes (made when first drawn)
+        overlayList = null,
+        pendingGate = null,     // a replay's loading screen waiting for the menu that asked to be gone: { callback, ms }
+        gate = null,            // the loading screen made for a replay: { callback, screen, process, down, list }
+        unloading = null,       // its picture, to let go of: { texture, frames }
+        arrows = null,          // the arrows' pictures (loaded when first drawn)
+        started = false,
+        seenLast = null,        // the run you last finished when the ghosts were chosen, and whether it was saved
+        seenSaved = null,
+        seenWatched = null,     // the run being replayed (or about to be) when they were chosen
+
+        log = function(text) {
+            MODCORE_Log(this.ID, text);
+        },
+
+        addSource = function(id, name, fn, tag) {
+            this.sources[this.nsources] = { id = id, name = name, fn = fn, tag = tag };
+            this.nsources += 1;
+        },
+
+        // Whether a level is being played that has ghosts (campaign or community; not the editor or the tutorials)
+        playing = function(proc) {
+            return ?proc && ?proc.mode && (proc.mode == "play" || proc.mode == "playOnline") && ?proc.player
+                && ?proc.player.state && !proc.isLoadingLevel();
+        },
+
+        // The chosen source's runs for this level become the ghosts
+        resolve = function() {
+            this.ghosts = {};
+            this.nghosts = 0;
+            this.retryMs = 0;
+            this.seeLast();
+            if (!?this.key || this.nsources == 0) {
+                return;
+            }
+            local refs = this.sources[this.choice].fn(this.key);
+            local n = tableCount(refs);
+            for (i = 0; i < n; i += 1) {
+                local tag = this.sources[this.choice].tag;
+                if (?refs[i].ghostTag) {
+                    tag = refs[i].ghostTag; // a run can name itself ("#2": a source that gives several)
+                }
+                this.ghosts[i] = { ref = refs[i], tag = tag, replay = null, reader = null, label = "", alpha = 0.0, live = false, index = i };
+            }
+            this.nghosts = n;
+            this.log("comparing to " + this.sources[this.choice].name + " on " + this.key + ": " + n + " run(s)");
+            this.loadGhosts();
+        },
+
+        // Notes the run you last finished, and whether it's saved: what the choices go by
+        seeLast = function() {
+            this.seenWatched = GHOST_Watched();
+            this.seenLast = RECORDING_GetLastRun();
+            this.seenSaved = null;
+            if (?this.seenLast && ?this.seenLast.savedID) {
+                this.seenSaved = this.seenLast.savedID;
+            }
+        },
+
+        // Whether you've finished a run or saved the last one since the ghosts were chosen
+        lastChanged = function() {
+            local last = RECORDING_GetLastRun();
+            if (last != this.seenLast) {
+                return true;
+            }
+            local saved = null;
+            if (?last && ?last.savedID) {
+                saved = last.savedID;
+            }
+            return saved != this.seenSaved;
+        },
+
+        // A saved run's file can't be read while the game saves: those ghosts are tried again each frame
+        loadGhosts = function() {
+            for (i = 0; i < this.nghosts; i += 1) {
+                local g = this.ghosts[i];
+                if (!?g.reader) {
+                    local replay = null;
+                    if (?g.ref.data) {
+                        replay = g.ref; // a run in memory
+                    } else if (?g.ref.id) {
+                        replay = this.cache["r" + g.ref.id];
+                        if (!?replay) {
+                            replay = RECORDING_LoadRun(g.ref);
+                            if (?replay) {
+                                this.cache["r" + g.ref.id] = replay;
+                            }
+                        }
+                    }
+                    if (?replay) {
+                        local reader = null;
+                        if (?replay.n && replay.n >= 2) { // a run of one sample is no run (an old bug of Recording's)
+                            reader = RECORDING_Reader(replay);
+                        }
+                        if (?reader) {
+                            g.replay = replay;
+                            g.reader = reader;
+                            g.label = GHOST_Label(replay, g.tag);
+                            this.log("following " + g.label + ", " + RECORDING_FormatTime(replay.time));
+                        }
+                    }
+                }
+            }
+        },
+
+        // Whether the chosen source is "None": no ghost, and nothing missing
+        isNone = function() {
+            return this.nsources > 0 && this.sources[this.choice].id == "none";
+        },
+
+        // Chooses the next (delta 1) or previous (delta -1) source
+        step = function(delta) {
+            if (this.nsources < 2) {
+                return;
+            }
+            this.choice += delta;
+            if (this.choice >= this.nsources) {
+                this.choice = 0;
+            } else if (this.choice < 0) {
+                this.choice = this.nsources - 1;
+            }
+            this.resolve();
+        },
+
+        update = function(msElapsed) {
+            if (?this.unloading) {
+                this.updateUnloading();
+            }
+            if (?this.gate) {
+                this.updateGate();
+            }
+            if (?this.pendingGate) {
+                this.updatePendingGate(msElapsed);
+            }
+            local proc = GameSystem.getProcess("Platformer_Main");
+            // while the level loads: its loading screen shows what it will compare to (the run's time and date), so the runs
+            // are found now, once the level's key is known
+            if (?proc && ?proc.mode && (proc.mode == "play" || proc.mode == "playOnline") && (proc.isLoadingLevel() || !proc.calledSetupLevel)) {
+                if (proc != this.proc) {
+                    local early = RECORDING_GetCurrentKey();
+                    if (?early) {
+                        this.proc = proc;
+                        this.key = early;
+                        this.cache = {};
+                        this.retries = 0;
+                        this.resolve();
+                    }
+                }
+                return false;
+            }
+            if (!this.playing(proc)) {
+                if (?this.proc) {
+                    this.proc = null;
+                    this.key = null;
+                    this.ghosts = {};
+                    this.nghosts = 0;
+                    this.cache = {};
+                }
+                return false;
+            }
+            local t = GameSystem.getMSSincePlayStart();
+            // while a replay plays the ghosts go by its time (which stands still when it's paused; the game's goes on)
+            if (?REPLAYS_GetTime) {
+                local rt = REPLAYS_GetTime();
+                if (?rt) {
+                    t = rt;
+                }
+            }
+            if (proc != this.proc) {
+                // a level was loaded (this runs once it has loaded, while its loading screen waits for Accept)
+                this.proc = proc;
+                this.key = RECORDING_GetCurrentKey();
+                this.cache = {};
+                this.retries = 0;
+                this.resolve();
+            } else if (t < this.lastT) {
+                // the timer started again (spawning, or restarting the level): maybe a run was finished since
+                this.retries = 0;
+                this.resolve();
+            }
+            this.lastT = t;
+            // a replay of a run started or ended: that run isn't a ghost (the ghosts are chosen again without it)
+            if (GHOST_Watched() != this.seenWatched) {
+                this.resolve();
+            }
+            // the level's key may not have been its own yet when the runs were found while it loaded
+            local now = RECORDING_GetCurrentKey();
+            if (now != this.key) {
+                this.key = now;
+                this.resolve();
+            }
+            // a run was finished or saved (on the win screen): it may be the one to follow when the level restarts
+            if (this.lastChanged()) {
+                this.resolve();
+            }
+            if (this.nghosts == 0 && this.retries < this.RETRIES && ?this.key && !this.isNone()) {
+                this.retryMs += msElapsed;
+                if (this.retryMs >= this.RETRY_MS) {
+                    this.retries += 1;
+                    this.resolve();
+                }
+            }
+            this.loadGhosts();
+            for (i = 0; i < this.nghosts; i += 1) {
+                local g = this.ghosts[i];
+                g.live = false;
+                if (?g.reader) {
+                    g.live = g.reader.sampleAt(t);
+                    g.reader.takeEvents(t); // a ghost uses none, but a reader keeps each one it reads till they're taken
+                }
+            }
+            return false;
+        },
+
+        // ------------------------------------------------------------------------------------------------------------
+        // Drawing
+
+        // The arrows of the editor's BPM and scale choices (Platformer/EditorStartMenu.gm): the game's own pictures, sized as it
+        // sizes them (w and h are fractions of the screen's height, as the loading screen's units are)
+        arrowTextures = function() {
+            if (?this.arrows) {
+                return this.arrows;
+            }
+            local dir = "Platformer/images/dave/startMenu/";
+            local left = Video.getTexture(dir + "arrow.png", FILEHELPER_AREA_GAMEDATA);
+            local right = Video.getTexture(dir + "rightArrow.png", FILEHELPER_AREA_GAMEDATA);
+            local d = left.getDimensions() / left.getResizeFactor();
+            this.arrows = {
+                left = left,
+                right = right,
+                w = d.x / Video.getScreenWidth() * Video.getAspectRatio(),
+                h = d.y / Video.getScreenHeight(),
+            };
+            return this.arrows;
+        },
+
+        // The two arrows, the left one centred at (xLeft, y) and the right one at (xRight, y); scale turns the screen's units
+        // into the drawing's (1 for the loading screen's), times how big they are drawn
+        drawArrows = function(drawList, xLeft, xRight, y, scale) {
+            local a = this.arrowTextures();
+            local hw = a.w * scale / 2.0;
+            local hh = a.h * scale / 2.0;
+            drawList.setColour("cory_white");
+            drawList.pushMatrix();
+            drawList.translate(xLeft, y);
+            drawList.drawTextureByHandle(-hw, -hh, hw, -hh, hw, hh, -hw, hh, 0, a.left);
+            drawList.popMatrix();
+            drawList.pushMatrix();
+            drawList.translate(xRight, y);
+            drawList.drawTextureByHandle(-hw, -hh, hw, -hh, hw, hh, -hw, hh, 0, a.right);
+            drawList.popMatrix();
+        },
+
+        overlayShapes = function() {
+            if (?this.overlay) {
+                return this.overlay;
+            }
+            this.overlay = { round = VIDEOHELPER_DrawFilledRoundedRectCentered(null, 0, 0, 0, 1.0, 1.0, 1.0) };
+            return this.overlay;
+        },
+
+        shape = function(drawList, shape, x, y, w, h) {
+            drawList.pushMatrix();
+            drawList.translate(x, y);
+            drawList.scale(w, h);
+            drawList.drawShape(shape);
+            drawList.popMatrix();
+        },
+
+        // The ghosts over the level, called with the level's overlays
+        draw = function(parentList) {
+            if (?this.gate) {
+                this.drawGate(parentList); // its look-alike of the loading screen covers the level
+                return;
+            }
+            local proc = this.proc;
+            if (this.nghosts == 0 || !?proc || !this.playing(proc)) {
+                return;
+            }
+            local player = proc.player;
+            if (!?player.PhysicsData) {
+                return;
+            }
+            local dims = CAMERAHELPER_GetDimsGivenZ(Video.getCameraPosZ());
+            if (!?dims || dims.x <= 0 || dims.y <= 0) {
+                return;
+            }
+            local p = player.PhysicsData.getPos();
+            // not while the player is spawning for the first time, or has won; dying doesn't hide them (the run goes on)
+            local sid = player.state.getState();
+            local away = sid == player.FIRSTSPAWN_STATEID || sid == player.BIRTH_STATEID || sid == player.WIN_STATEID;
+
+            // each one's fade: in when it's there, out when it's gone (its run is over or dead, or the player is away)
+            local any = false;
+            for (i = 0; i < this.nghosts; i += 1) {
+                local g = this.ghosts[i];
+                local target = 0.0;
+                if (?g.reader && g.live && !away && (g.reader.flags & RECORDING_FLAG_DEAD) == 0) {
+                    local dx = g.reader.x - p.x;
+                    local dy = g.reader.y - p.y;
+                    target = 1.0;
+                    if (MATH_SQRT(dx * dx + dy * dy) / SW < this.NEAR_CELLS) {
+                        target = this.NEAR_ALPHA;
+                    }
+                }
+                if (target == 0.0 && away) {
+                    g.alpha = 0.0; // gone at once
+                }
+                g.alpha += (target - g.alpha) * 0.15;
+                if (g.alpha >= 0.02) {
+                    any = true;
+                }
+            }
+            if (!any) {
+                return;
+            }
+
+            // in a list of its own, as the replay's panel is
+            if (!?this.overlayList) {
+                this.overlayList = Video.createDynamicDrawList(128 * 8 * 16, 128 * 8 * 128);
+                this.overlayList.setDebugID("ghost overlay");
+            }
+            local drawList = this.overlayList;
+            drawList.reset();
+            local H = SW * 36.0; // the screen's height, in these units (as the replay's panel's)
+            local aspect = Video.getAspectRatio();
+            drawList.setupAspectRatioOrthoView();
+            drawList.pushAttributes();
+            drawList.setAttrDepthTest(false);
+            drawList.setAttrDepthWrite(false);
+            drawList.pushMatrix();
+            drawList.scale(1.0 / H, 1.0 / H);
+            local toX = aspect * H / dims.x; // world to these units
+            local toY = H / dims.y;
+            local o = this.overlayShapes();
+            for (i = 0; i < this.nghosts; i += 1) {
+                local g = this.ghosts[i];
+                if (g.alpha >= 0.02) {
+                    this.drawGhost(drawList, g, o, (g.reader.x - Video.getCameraPosX()) * toX,
+                        (g.reader.y - Video.getCameraPosY()) * toY, toY);
+                }
+            }
+            drawList.popMatrix();
+            drawList.popAttributes();
+            parentList.callDrawList(drawList);
+        },
+
+        // One ghost: a faint disc with a solid ring, and its label over it (each ghost's a line higher, so
+        // that several at one place can be read)
+        drawGhost = function(drawList, g, o, cx, cy, toY) {
+            local alpha = g.alpha;
+            local radius = SW * 0.8 * toY;
+            local dot = SW * 0.2 * toY; // the ring's thickness
+            local edge = SW * 0.34 * toY; // and the dark edge it's seen against, a little more each side
+            drawList.setColour("cory_white", 0.3 * alpha);
+            this.shape(drawList, o.round, cx, cy, radius * 2.0, radius * 2.0);
+            // a solid ring: dots so close that they run into each other, over a darker one that is a little wider, so that it
+            // shows on light and dark backgrounds alike
+            local N = 48;
+            drawList.setColour("cory_brown", 0.6 * alpha);
+            for (i = 0; i < N; i += 1) {
+                local a = i * TWOPI / N;
+                this.shape(drawList, o.round, cx + MATH_COS(a) * radius, cy + MATH_SIN(a) * radius, edge, edge);
+            }
+            drawList.setColour("cory_white", alpha);
+            for (i = 0; i < N; i += 1) {
+                local a = i * TWOPI / N;
+                this.shape(drawList, o.round, cx + MATH_COS(a) * radius, cy + MATH_SIN(a) * radius, dot, dot);
+            }
+            if (g.label != "") {
+                local TEXT = SW * 0.75;
+                local w = SW * 10.0;
+                local y = cy + radius + TEXT * 1.1 + g.index * TEXT * 1.2 - TEXT / 3.0;
+                FONTHELPER_SetBoldSmallFont(drawList);
+                drawList.setColour("cory_brown", 0.8 * alpha);
+                drawList.printUntranslated(cx - w + TEXT * 0.06, cx + w + TEXT * 0.06, y - TEXT * 0.06, 0, g.label, TEXT, TEXTALIGN_CENTER);
+                drawList.setColour("cory_white", alpha);
+                drawList.printUntranslated(cx - w, cx + w, y, 0, g.label, TEXT, TEXTALIGN_CENTER);
+            }
+        },
+
+        // The loading screen's "Comparing to" choice, over its picture's top (in the screen's units: 0.5 is the top; the
+        // text goes by the loading screen's colour). Only for a level that's played, once it has loaded.
+        drawLoadScreen = function(drawList, proc, canChoose) {
+            if (this.nsources == 0 || !?proc.mode || !(proc.mode == "play" || proc.mode == "playOnline") || !?proc.loadingScreen) {
+                return;
+            }
+            this.drawSelector(drawList, proc.loadingScreen.textcolour, canChoose, proc == this.proc && ?this.key);
+        },
+
+        // The choice, in the loading screen's units and colour: "Comparing to", the choice between the editor's arrows (when
+        // it can be changed), and under them the run's time and date (once the runs are found: ready)
+        drawSelector = function(drawList, colour, canChoose, ready) {
+            local SIZE = 0.038;
+            local TOP = 0.43; // the line "Comparing to" is on; the choice is under it
+            local W = Video.getAspectRatio() * 0.4;
+            local name = this.sources[this.choice].name;
+            local y = TOP - SIZE * 1.1;
+            FONTHELPER_SetNormalSmallFont(drawList);
+            drawList.setColour(colour);
+            drawList.printUntranslated(-W, W, TOP, 0, "Comparing to", SIZE * 0.8, TEXTALIGN_CENTER);
+            drawList.printUntranslated(-W, W, y, 0, name, SIZE, TEXTALIGN_CENTER);
+            // the editor's arrows either side of it: not while it loads (it can't be changed then: the game is busy, and the
+            // buttons only get through now and then)
+            if (canChoose && this.nsources > 1) {
+                local a = this.arrowTextures();
+                local gap = name.Length() * SIZE * 0.27 + a.w * 0.375 + 0.015;
+                this.drawArrows(drawList, -gap, gap, y + SIZE * 0.35, 0.75);
+                FONTHELPER_SetNormalSmallFont(drawList);
+                drawList.setColour(colour);
+            }
+            local detail = "";
+            if (ready) { // found as it loads, once its key is known
+                detail = "No run to compare to yet";
+                if (this.isNone()) {
+                    detail = "";
+                }
+                if (this.nghosts > 0) {
+                    local r = this.ghosts[0].ref;
+                    detail = RECORDING_FormatTime(r.time) + " - " + RECORDING_FormatDate(r.date);
+                    if (this.nghosts > 1) {
+                        detail = "" + this.nghosts + " runs";
+                    }
+                }
+            }
+            drawList.printUntranslated(-W, W, TOP - SIZE * 2.1, 0, detail, SIZE * 0.7, TEXTALIGN_CENTER);
+        },
+
+        // ------------------------------------------------------------------------------------------------------------
+        // The loading screen made for a replay started from inside a level (the level has loaded already: there's none then):
+        // the level stops, as for the pause menu, and its look-alike waits for Accept, with the choice to change meanwhile.
+        // GHOST_ShowGate says it, with what to do after (the replay starting).
+
+        showGate = function(callback) {
+            local proc = this.proc;
+            if (?this.gate || ?this.pendingGate || !?proc || !this.playing(proc) || this.nsources == 0) {
+                return false;
+            }
+            // the menu that asked (the pause menu, the list of replays, the win screen) is still sliding off the screen: it
+            // does that as the game goes on, and would stop halfway were the game paused, so the loading screen waits till
+            // it's gone
+            this.pendingGate = { callback = callback, ms = 0 };
+            return true;
+        },
+
+        updatePendingGate = function(msElapsed) {
+            local w = this.pendingGate;
+            w.ms += msElapsed;
+            local menus = ?GameSystem.getProcess("Platformer_PopupProcess") || ?GameSystem.getProcess("Platformer_PauseProcess")
+                || ?GameSystem.getProcess("Platformer_WinScreenProcess");
+            if (menus && w.ms < 5000) {
+                return;
+            }
+            this.pendingGate = null;
+            if (!this.beginGate(w.callback)) {
+                w.callback.execute(); // no loading screen after all: the replay starts
+            }
+        },
+
+        // The loading screen, over the level, stopped (see showGate)
+        beginGate = function(callback) {
+            local proc = this.proc;
+            if (?this.gate || !?proc || !this.playing(proc)) {
+                return false;
+            }
+            local screen = null;
+            if (proc.mode == "playOnline") {
+                screen = GetPlayOnlineLoadScreen();
+            } else {
+                screen = GetPlayLoadScreen();
+            }
+            if (!?screen) {
+                return false;
+            }
+            local process = GameSystem.runProcess("SoundShaper_Mods_ghost_Gate");
+            if (!?process) {
+                this.log("couldn't show the loading screen: its process didn't start");
+                return false;
+            }
+            // its picture, sized as the game sizes the loading screen's
+            screen.texture = Video.getTexture(screen.texturePath, FILEHELPER_AREA_GAMEDATA);
+            screen.textureDimensions = screen.texture.getDimensions();
+            screen.textureDimensions->x = screen.textureDimensions.x / Video.getScreenWidth() * Video.getAspectRatio();
+            screen.textureDimensions->y = screen.textureDimensions.y / Video.getScreenHeight();
+            SEQUENCER_PauseAllSequencers();
+            // the keys held as it comes up (the one that chose Watch) don't count till they've been let go
+            this.gate = { callback = callback, screen = screen, process = process, down = this.gateKeys(), list = null, shape = null };
+            this.log("waiting for Accept before a replay");
+            return true;
+        },
+
+        // Which keys the loading screen reads are held: X (Cross, which is what Replays polls too: the logical Accept isn't read
+        // by Input.isKeyPressed, it seems), left, right and Circle (it goes back, without the replay)
+        gateKeys = function() {
+            return {
+                Input.isKeyPressed(JOYSTICK0_CROSS) || Input.isKeyPressed(JOYSTICK0_ACCEPT),
+                Input.isKeyPressed(JOYSTICK0_LEFT) || Input.isKeyPressed(JOYSTICK0_LS_LEFT) || Input.isKeyPressed(KEYBOARD_LEFT),
+                Input.isKeyPressed(JOYSTICK0_RIGHT) || Input.isKeyPressed(JOYSTICK0_LS_RIGHT) || Input.isKeyPressed(KEYBOARD_RIGHT),
+                Input.isKeyPressed(JOYSTICK0_CIRCLE) || Input.isKeyPressed(KEYBOARD_ESCAPE)
+            };
+        },
+
+        updateGate = function() {
+            local g = this.gate;
+            local now = this.gateKeys();
+            local before = g.down;
+            g.down = now;
+            local proc = GameSystem.getProcess("Platformer_Main");
+            if (!?proc || proc != this.proc) {
+                this.closeGate(false); // the level's gone
+                return;
+            }
+            if (now[1] && !before[1]) {
+                this.log("loading screen: left");
+                this.step(-1);
+                Audio.playSound(GetSoundPath() + "/fx/button-high.wav", C4, 0, 0, 0.40);
+            } else if (now[2] && !before[2]) {
+                this.log("loading screen: right");
+                this.step(1);
+                Audio.playSound(GetSoundPath() + "/fx/button-high.wav", C4, 0, 0, 0.40);
+            }
+            if (now[0] && !before[0]) {
+                this.log("loading screen: continue");
+                this.closeGate(true);
+            } else if (now[3] && !before[3]) {
+                this.log("loading screen: back");
+                this.closeGate(false);
+            }
+        },
+
+        // Lets the level go on, and does what was waiting (the replay's start) if go
+        closeGate = function(go) {
+            local g = this.gate;
+            this.gate = null;
+            g.process.Process.terminate();
+            SEQUENCER_UnpauseAllSequencers();
+            // its picture is let go of a few frames on, when nothing draws it
+            this.unloading = { texture = g.screen.texture, frames = 4 };
+            if (go && ?g.callback.execute) {
+                g.callback.execute();
+            }
+        },
+
+        updateUnloading = function() {
+            local u = this.unloading;
+            u.frames -= 1;
+            if (u.frames <= 0) {
+                Video.unloadTextureByHandle(u.texture);
+                this.unloading = null;
+            }
+        },
+
+        drawGate = function(parentList) {
+            local g = this.gate;
+            local screen = g.screen;
+            if (!?g.list) {
+                g.list = Video.createDynamicDrawList(128 * 8 * 16, 128 * 8 * 128);
+                g.list.setDebugID("ghost loading screen");
+                g.shape = VIDEOHELPER_DrawFilledRectCentered(0, 0, 0, 1, 1);
+            }
+            local drawList = g.list;
+            drawList.reset();
+            drawList.setupAspectRatioOrthoView();
+            drawList.pushAttributes();
+            drawList.setAttrDepthTest(false);
+            drawList.setAttrDepthWrite(false);
+            local ar = Video.getAspectRatio();
+            // as the game draws its loading screen once it has loaded (Platformer/Main.gm)
+            drawList.setColour(screen.bgcolour);
+            drawList.pushMatrix();
+            drawList.scale(ar, 1);
+            drawList.drawShape(g.shape);
+            drawList.popMatrix();
+            drawList.setColour(1, 1, 1);
+            drawList.drawTextureByHandle(
+                -screen.textureDimensions.x / 2, -screen.textureDimensions.y / 2,
+                screen.textureDimensions.x / 2, -screen.textureDimensions.y / 2,
+                screen.textureDimensions.x / 2, screen.textureDimensions.y / 2,
+                -screen.textureDimensions.x / 2, screen.textureDimensions.y / 2,
+                screen.texture
+            );
+            local size = 0.038;
+            local y = -0.4;
+            local padding = size * 0.3 + 0.01;
+            local hTexWidth = (ar * 0.8) / 2.0;
+            drawList.setColour(screen.textcolour);
+            FONTHELPER_SetNormalSmallFont(drawList);
+            drawList.print(-hTexWidth, hTexWidth, y + size + padding, 0, screen.tooltip, size, TEXTALIGN_CENTER);
+            drawList.print(0, y - size, 0, _("Press {ACCEPT} To Continue"), size, TEXTALIGN_CENTER);
+            this.drawSelector(drawList, screen.textcolour, true, true);
+            drawList.popAttributes();
+            parentList.callDrawList(drawList);
+        },
+    };
+
+    if (?GAMEUPDATEDATA) {
+        GAMEUPDATEDATA.registerAction(GHOST);
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The sources
+
+// The label over a ghost: what run it is (the source's tag, or the run's own: "PB", "Latest", later "#1"), who played it,
+// and what on: "PB - turecross321 (PS Vita)". A run without a PSN ID is "You": it's
+// yours (or someone else's that came without a name, which a mod that has them should name).
+global GHOST_Label = function(replay, tag) {
+    local who = "You";
+    if (?replay.player && typeName(replay.player) == "string" && replay.player != "") {
+        who = replay.player;
+    }
+    if (?replay.platform && ?MODCORE_GetPlatformName) {
+        who = who + " (" + MODCORE_GetPlatformName(replay.platform) + ")";
+    }
+    if (?tag && tag != "") {
+        return tag + " - " + who;
+    }
+    return who;
+};
+
+// The run a replay is playing, or is about to (it's loading its level): not to be a ghost of itself. Or null.
+global GHOST_Watched = function() {
+    global REPLAYS;
+    global GHOST;
+    if (?GHOST.gate && ?GHOST.gate.callback.replay) {
+        return GHOST.gate.callback.replay; // about to be: the loading screen made for it waits
+    }
+    if (?GHOST.pendingGate && ?GHOST.pendingGate.callback.replay) {
+        return GHOST.pendingGate.callback.replay;
+    }
+    if (?REPLAYS && ?REPLAYS.replay && ?REPLAYS.replay.replay) {
+        return REPLAYS.replay.replay;
+    }
+    if (?REPLAYS && ?REPLAYS.pendingWatch && ?REPLAYS.pendingWatch.replay) {
+        return REPLAYS.pendingWatch.replay;
+    }
+    return null;
+};
+
+// Whether that run (a replay, or an entry of RECORDING_ListRuns) is the one being replayed: the same table, or the same run
+// (a saved run is loaded afresh each time, so its table isn't: its level, date, time and notes are)
+global GHOST_IsWatched = function(run) {
+    local w = GHOST_Watched();
+    if (!?w) {
+        return false;
+    }
+    if (run == w) {
+        return true;
+    }
+    return ?run.date && ?w.date && run.date == w.date && run.time == w.time && run.notes == w.notes && run.key == w.key;
+};
+
+global GHOST_IsUnfinished = function(run) {
+    return ?run.unfinished && run.unfinished;
+};
+
+// The run you last finished, when it's of this level
+global GHOST_LastOf = function(key) {
+    local last = RECORDING_GetLastRun();
+    if (?last && last.key == key && !GHOST_IsUnfinished(last) && !GHOST_IsWatched(last)) {
+        return last;
+    }
+    return null;
+};
+
+// "My best": the best of your finished runs that Recording has, which are the saved ones and the one you last finished
+// (a run that isn't saved is gone with the game). Better is as the leaderboards rank: more notes, then less time.
+global GHOST_MyBest = function(key) {
+    local best = GHOST_LastOf(key);
+    local runs = RECORDING_ListRuns(key, null);
+    local n = tableCount(runs);
+    for (i = 0; i < n; i += 1) {
+        local e = runs[i];
+        if (!GHOST_IsUnfinished(e) && !GHOST_IsWatched(e) && (!?best || RECORDING_IsBetter(e, best))) {
+            best = e;
+        }
+    }
+    local list = {};
+    if (?best) {
+        list[0] = best;
+    }
+    return list;
+};
+
+// "Latest run": the run you finished last, saved or not (or, if none was finished since the game started, the newest
+// saved one)
+global GHOST_Latest = function(key) {
+    local last = GHOST_LastOf(key);
+    if (!?last) {
+        local runs = RECORDING_ListRuns(key, null); // newest first
+        local n = tableCount(runs);
+        for (i = 0; i < n && !?last; i += 1) {
+            if (!GHOST_IsUnfinished(runs[i]) && !GHOST_IsWatched(runs[i])) {
+                last = runs[i];
+            }
+        }
+    }
+    local list = {};
+    if (?last) {
+        list[0] = last;
+    }
+    return list;
+};
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The pause menu
+
+global GHOST_IsKey = function(kc, which) {
+    if (which == "left") {
+        return kc == JOYSTICK0_LEFT || kc == JOYSTICK0_LS_LEFT || kc == KEYBOARD_LEFT;
+    } else if (which == "right") {
+        return kc == JOYSTICK0_RIGHT || kc == JOYSTICK0_LS_RIGHT || kc == KEYBOARD_RIGHT;
+    } else if (which == "down") {
+        return kc == JOYSTICK0_DOWN || kc == JOYSTICK0_LS_DOWN || kc == KEYBOARD_DOWN;
+    }
+    return kc == JOYSTICK0_UP || kc == JOYSTICK0_LS_UP || kc == KEYBOARD_UP;
+};
+
+global GHOST_DrawPauseLabel = function(drawList) {
+    global GHOST;
+    if (!this.isVisible()) {
+        return;
+    }
+    local on = ?this.selected && this.selected;
+    // the highlight when it's selected (as the buttons'); no divider over it
+    if (on) {
+        drawList.pushMatrix();
+        drawList.translate(this.cx, this.cy, -5 * ZINCER);
+        drawList.scale(this.w, this.h);
+        drawList.setColour("cory_selected");
+        drawList.drawShape(this.parent.quadShape);
+        drawList.popMatrix();
+    }
+    drawList.pushMatrix();
+    drawList.translate(this.cx, this.cy);
+    FONTHELPER_SetBoldSmallFont(drawList);
+    if (on) {
+        drawList.setColour(GAME_GetSelectedTextColourName());
+    } else {
+        drawList.setColour(GAME_GetSelectableTextColourName());
+    }
+    // "Comparing to:" on the left, the choice in the middle of what's left, with the editor's arrows either side of it (when
+    // it's selected, as the editor's are on the consoles; always on the Vita's touch menu)
+    local TEXT = this.parent.TEXT_HEIGHT;
+    local name = GHOST.sources[GHOST.choice].name;
+    if (GHOST.nghosts == 0 && !GHOST.isNone()) {
+        name = name + " (no run)";
+    }
+    local mid = this.w * 0.16; // where the choice is centred, from the button's middle
+    drawList.printUntranslated(-this.w / 2.0 + this.parent.SIDE_MARGIN, mid, -TEXT / 3.0, 0, "Comparing to:", TEXT, TEXTALIGN_LEFT);
+    drawList.printUntranslated(mid - this.w / 4.0, mid + this.w / 4.0, -TEXT / 3.0, 0, name, TEXT, TEXTALIGN_CENTER);
+    local os = SYSTEM_GetOSID();
+    if (GHOST.nsources > 1 && (on || (os != OSID_PS3 && os != OSID_PS4 && os != OSID_VITATV))) {
+        local arrowScale = this.parent.scrHeight * 0.8; // the arrows' size is a fraction of the screen's height
+        local gap = name.Length() * TEXT * 0.3 + GHOST.arrowTextures().w * arrowScale * 0.5 + TEXT * 0.4;
+        GHOST.drawArrows(drawList, mid - gap, mid + gap, 0, arrowScale);
+    }
+    drawList.popMatrix();
+};
+
+// Called as the pause menu is made (Platformer/PauseProcessBase.gm, its constructor): makes it taller for the choice, between
+// the buttons and the time. The time, the notes and the leaderboard button are all placed from BODY_BOTTOM_PADDING, so they
+// move up with it, and the body is as much taller. Only for a level that's played (not the editor, the tutorials, trophies).
+global GHOST_MakePauseTaller = function(pause) {
+    global GHOST;
+    local proc = pause.gameProcess;
+    if (GHOST.nsources == 0 || !?proc || !(proc.mode == "play" || proc.mode == "playOnline") || GHOST.proc != proc
+            || !?GHOST.key || pause.isTrophyMode()) {
+        return;
+    }
+    local extra = pause.BUTTON_HEIGHT; // room for a button as the others: the gap above the time is what it was
+    pause.BODY_HEIGHT += extra;
+    pause.BODY_BOTTOM_PADDING += extra;
+    pause.ghostTall = true;
+};
+
+// Called as the pause menu is set up (Platformer/PauseProcessBase.gm): puts the choice in the room made, under the time. Up from
+// the row of buttons selects it (before the leaderboard button, which it leads on to), Left and Right change it (as they
+// change the editor's BPM), Down goes back to Retry, and X or a touch goes to the next.
+global GHOST_SetupPauseMenu = function(pause) {
+    global GHOST;
+    if (!?pause.ghostTall || !?pause.retryButton) {
+        return;
+    }
+    // a button as the others (the menu's whole width, and as high), over the row of them
+    local button = pause.addButton(pause.WIDTH / 2.0, pause.BUTTON_HEIGHT * 1.5, pause.WIDTH, pause.BUTTON_HEIGHT, null, null);
+    button.drawLabel = GHOST_DrawPauseLabel;
+    button.onButtonRelease = function() {
+        global GHOST;
+        if (this.isDisabled() || this.parent.isExiting()) {
+            return false;
+        }
+        GHOST.step(1);
+        Audio.playSound(GetSoundPath() + "/fx/button-high.wav", C4, 0, 0, 0.40);
+        return true;
+    };
+    button.onKeyPress = function(kc) {
+        global GHOST;
+        if (!?this.selected || !this.selected || this.parent.isExiting()) {
+            return;
+        }
+        if (GHOST_IsKey(kc, "left")) {
+            GHOST.step(-1);
+            Audio.playSound(GetSoundPath() + "/fx/button-high.wav", C4, 0, 0, 0.40);
+        } else if (GHOST_IsKey(kc, "right")) {
+            GHOST.step(1);
+            Audio.playSound(GetSoundPath() + "/fx/button-high.wav", C4, 0, 0, 0.40);
+        }
+    };
+    pause.ghostButton = button;
+
+    // Up from the row's buttons selects it, whatever they lead up to (Replays' button may be added after this); from it,
+    // Up goes on to the leaderboard button if there is one, and Down goes back to Retry
+    pause.ghostKeyPress = pause.onKeyPress;
+    pause.onKeyPress = function(kc) {
+        local sel = this.selectedButton;
+        if (this.isInited() && ?sel && ?this.ghostButton) {
+            if (GHOST_IsKey(kc, "up") && sel != this.ghostButton && sel.cy < this.BUTTON_HEIGHT) {
+                sel.selected = false;
+                this.selectedButton = this.ghostButton;
+                this.ghostButton.selected = true;
+                return;
+            } else if (sel == this.ghostButton && GHOST_IsKey(kc, "down")) {
+                sel.selected = false;
+                this.selectedButton = this.retryButton;
+                this.retryButton.selected = true;
+                return;
+            } else if (sel == this.ghostButton && GHOST_IsKey(kc, "up") && ?this.leaderboardButton) {
+                sel.selected = false;
+                this.selectedButton = this.leaderboardButton;
+                this.leaderboardButton.selected = true;
+                return;
+            }
+        }
+        this.ghostKeyPress(kc);
+    };
+};
+
+// "None": no ghost
+global GHOST_NoRuns = function(key) {
+    return {};
+};
+
+// ---------------------------------------------------------------------------------------------------------------------
+// For other mods, and the game's scripts (see Platformer/Main.gm.edit)
+
+// Adds a choice for "Comparing to", after the others: id (its own), name (as shown), tag (what its ghosts are called, the
+// start of their labels, or null), and fn(key), which gives the runs to
+// follow for the level of that key (RECORDING_GetCurrentKey): a table from 0 of runs, each a replay, or an entry of
+// RECORDING_ListRuns (its replay is loaded for it).
+global GHOST_AddSource = function(id, name, fn, tag) {
+    global GHOST;
+    GHOST.addSource(id, name, fn, tag);
+};
+
+// Shows a loading screen look-alike over the level, with the choice, waiting for Accept (the level stops meanwhile), then
+// calls callback.execute(). callback.replay is the run it's about to play, which isn't a ghost of itself. False when it can't
+// be shown (then the caller goes on without it).
+global GHOST_ShowGate = function(callback) {
+    global GHOST;
+    return GHOST.showGate(callback);
+};
+
+global GHOST_Draw = function(drawList) {
+    global GHOST;
+    GHOST.draw(drawList);
+};
+
+global GHOST_DrawLoadScreen = function(drawList, proc, canChoose) {
+    global GHOST;
+    GHOST.drawLoadScreen(drawList, proc, canChoose);
+};
+
+// A key was let go on a level's loading screen once it has loaded and waits for Accept (the level's onKeyRelease): left and
+// right change what to compare to. Not while it loads: the game is busy then, and the buttons only get through now and then.
+global GHOST_OnKeyRelease = function(proc, kc) {
+    global GHOST;
+    if (!?proc.mode || !(proc.mode == "play" || proc.mode == "playOnline") || proc.isLoadingLevel() || !proc.calledSetupLevel
+            || !proc.isLoadingOrWaiting()) {
+        return;
+    }
+    if (kc == JOYSTICK0_LEFT || kc == JOYSTICK0_LS_LEFT || kc == KEYBOARD_LEFT) {
+        GHOST.step(-1);
+    } else if (kc == JOYSTICK0_RIGHT || kc == JOYSTICK0_LS_RIGHT || kc == KEYBOARD_RIGHT) {
+        GHOST.step(1);
+    }
+};
+
+if (GHOST.nsources == 0) {
+    GHOST_AddSource("best", "My best", GHOST_MyBest, "PB");
+    GHOST_AddSource("latest", "Latest run", GHOST_Latest, "Latest");
+    GHOST_AddSource("none", "None", GHOST_NoRuns, null);
+}

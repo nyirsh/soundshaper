@@ -5,12 +5,12 @@ A library mod for other mods. It records each run of a level you play, and gives
 A mod that uses it lists it in its `mod.json`:
 
 ```json
-"dependencies": ["recording"]
+"dependencies": ["recordings"]
 ```
 
 ## What it records
 
-A run starts when the play timer starts (spawning, or restarting the level), and ends when you win. Leaving the level, or restarting it, drops the run. Campaign levels and community levels (online or downloaded) are recorded. Levels in the editor and the tutorials aren't, and neither are runs longer than 20 minutes. Runs played with a cheat are recorded too, with `cheated = true` on the replay.
+A run starts when the play timer starts (spawning, or restarting the level), and ends when you win. Leaving the level, or restarting it, drops the run. Campaign levels and community levels (online or downloaded) are recorded. Levels in the editor and the tutorials aren't, and neither are runs longer than 200 minutes. Runs played with a cheat are recorded too, with `cheated = true` on the replay.
 
 Only the player is recorded: where it is every 50 ms of play time (where it was at that moment, between the frames around it, so the frame rate doesn't matter), and whether it is dead, sticky, in a vehicle, held by something (a pipe, an elevator) or has won. Each position is a step from the one before, in 1/16 of a grid cell. A step of up to 30 (almost two cells) in x and y takes two characters, and a bigger one, such as a respawn, takes seven. That makes about 40 bytes a second, 2.4 KB a minute, kept as a string in pieces of 512 characters while it records. So a run takes no more memory than its own string, and finishing one copies it only a few times.
 
@@ -39,6 +39,17 @@ A mod asks for a run to be saved (`RECORDING_SaveRun`), lists the saved ones and
 Each saved run is a file of its own in the savedata (`recording_<id>.json.z`, compressed: a minute is a few KB), and `recording_index.json.z` lists them, with what a list shows of each (so no file is read to show one), and your best run of each level (for "new best"), saved or not. They are written along with the next save the game makes itself, as the game can't make two saves at once (a save of this mod's own could make one of the game's fail). If the game hasn't saved by then, they're saved on their own: half a second after a run is saved or deleted, 4 seconds after a win (so not over the win screen's own save). No run is saved when the savedata has less than 256 KB left. The Mods list shows how saving went, as this mod's status.
 
 The run you last finished is kept (in memory, about 25 KB a 5-minute run) till you finish another, with `.pb` set when it's your best of the level. Giving up a run (`RECORDING_SnapshotRun`) can be kept as an unfinished one (`RECORDING_KeepUnfinished`): the level's latest is the one that stays.
+
+## Settings
+
+In Mods, then Mod settings, then Recording:
+
+- **Record runs**: on by default. Off, no new runs are recorded.
+- **Samples per second**: how often your position is recorded (20 by default, 10 to 50). A run is read back at the rate it was recorded with.
+- **Longest run (minutes)**: a longer run stops being recorded (200 by default, 1 to 200).
+- **Automatically save**: which finished runs are saved without asking: **Personal bests**, **All completed runs**, **All runs** (also the ones you leave or restart, kept as the level's unfinished run) or **No runs**; the default is Personal bests. Other mods can still save runs with `RECORDING_SaveRun`.
+- **Saved runs**: how many runs are saved, on how many levels, and how much space they take.
+- **Remove all saved runs**: press it twice. Your best times are kept.
 
 ## Functions
 
@@ -113,7 +124,8 @@ A table, which a mod can save as it is (it's what `GameMonkeyScript.saveTableToC
 | `date`, `os` | When it was played (Unix time), and on what (`SYSTEM_GetOSID()`). |
 | `ms`, `q` | A sample every `ms` ms (50), positions in 1/`q` of a grid cell (16). |
 | `x`, `y`, `f`, `n` | The first sample's position (in those units), its flags, and how many samples there are. |
-| `data` | The samples, as text: each character is one of `0-9`, `A-Z`, `a-z`, `-` and `_`, its value its place in that list (0 to 63). |
+| `more` | When a run is long, the rest of its samples: `data` is cut into parts of about 100,000 characters (about 40 minutes at 20 a second), and `more` has the later ones as text, from 0, to be read after `data` as if they were one string. Without it, `data` is all of them. |
+| `data` | The samples (the first part of them), as text: each character is one of `0-9`, `A-Z`, `a-z`, `-` and `_`, its value its place in that list (0 to 63). |
 
 `data` is a series of:
 

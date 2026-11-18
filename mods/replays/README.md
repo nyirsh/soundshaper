@@ -1,6 +1,6 @@
 # Replays
 
-Shows the replays you save of your runs, and plays them back with the real player. It uses the runs that [Recording](../recording) records, and that mod keeps the saved ones. The replays stay on the console rather than syncing anywhere: it works signed in or not.
+Shows the replays you save of your runs, and plays them back with the real player. It uses the runs that [Recordings](../recordings) records, and that mod keeps the saved ones. The replays stay on the console rather than syncing anywhere: it works signed in or not.
 
 ## Saving replays
 
@@ -12,13 +12,13 @@ Nothing is saved on its own: you save the runs you want to keep.
 
 The run you last finished is kept (in memory, about 25 KB a 5-minute run) till you finish another one, so you can watch it and save it from the win screen.
 
-[Recording](../recording) saves them (`RECORDING_SaveRun`, `RECORDING_DeleteRun`, `RECORDING_ListRuns`: see its README, which says how and when): this mod only asks it to, from the menus.
+[Recordings](../recordings) saves them (`RECORDING_SaveRun`, `RECORDING_DeleteRun`, `RECORDING_ListRuns`: see its README, which says how and when): this mod only asks it to, from the menus.
 
 The Mods list shows how saving went, as this mod's status.
 
 ## Finding replays
 
-- **The pause menu**: **Replays**, between Retry and Exit: the level's saved replays.
+- **The pause menu**: the round play button up by the heart (the same as on the win screen): the run you're in the middle of (**Watch**, **Save** or **Remove** it) and **All replays** of the level.
 - **A level's leaderboard** (a community level's popup, or a campaign level's leaderboard): **Square Replays** among the leaderboard's buttons, with [Leaderboard refresh](../leaderboard-refresh) (Prev, Refresh, Next, Replays); without it, under the popup.
 - **The campaign screen**: **R Replays**, over the leaderboard's button: the chosen level's (this works offline too).
 - **The settings menu**: **Replays**: all of them, of every level.
@@ -28,6 +28,8 @@ A list shows each replay's time, notes and date (and level, in the list of all o
 Watching one in its level plays it there (restarting it). From a menu, its level is loaded first (and not restarted again: it's fresh): a campaign level, or a community level you've downloaded (the same version). A community level that isn't downloaded is loaded from the server when you're online (as Play does), or is watched from its Community popup's Replays; offline, it needs to be downloaded (the same version).
 
 ## Watching
+
+With [Ghosts](../ghosts) installed, watching a replay from inside its level (the pause menu or the win screen) shows a loading screen first, where the run to compare to is chosen: Accept starts the replay.
 
 The level is restarted, and the replay is the real player playing it again, with what you pressed in the run (the direction, jump and stick); your own controls do nothing meanwhile. So the level goes by it as it did by you: enemies that follow the player follow it, enemies you stood on carry it, pipes take it, bounce pads bounce it, and it opens doors, presses buttons and reaches checkpoints. What holds the player (swings, vehicles, Colin's tongue...) goes by presses of its own, so the run's jump and stick presses go to that too, and yours don't. If something still holds the player half a second after the run's was let go, it lets go.
 
@@ -59,7 +61,7 @@ Vehicles read R1, L1 and Square from the controller themselves (a car turns in t
 | `SoundShaper/Mods/replays/Main.gm` | Saving replays and playing them back, and the panel; loaded by [Mod core](../mod-core). |
 | `SoundShaper/Mods/replays/UI.gm` | The popups, the lists and the buttons in the game's menus. |
 | `SoundShaper/Mods/replays/Pause.gm` | A process that pauses the game, for a paused replay. |
-| `Platformer/PauseProcessBase.gm.edit` | Adds Replays to the pause menu, and draws the lines between its buttons for 4 of them. |
+| `Platformer/PauseProcessBase.gm.edit` | Adds the round play button to the pause menu. |
 | `Platformer/WinScreenProcessBase.gm.edit` | Adds the replay button to the win screen. |
 | `Platformer/CommunityLevelInfoPopupTableBase.gm.edit` | Adds Square Replays to the community level popup. |
 | `Platformer/MainMenu5/CampaignScreenSidePanel.gm.edit` | Adds R Replays to the campaign screen. |
@@ -82,6 +84,6 @@ For other mods (`RECORDING_ListRuns`, `RECORDING_GetBest` and `RECORDING_GetLast
 
 **Giving up a run to watch a replay.** Opening a replay from the pause menu asks first: your progress on the current run will be lost. If you go on, that run is kept in Replays, tagged **Unfinished** (one a level: the latest). It plays up to where you gave up, and its panel says "(unfinished)". Going back to the win screen of your last run puts the level behind it where that run ended.
 
-The pause menu has the win screen's round play button too (up by the heart, when there's a run so far): it watches the run you're in the middle of, after asking, as Current run in Replays does.
+The pause menu has the win screen's round play button too (up by the heart): it opens the run you're in the middle of (**Current run**), with **Watch** (after asking: your progress is given up), **Save** (as unfinished; it's **Remove** once it's saved, which asks first) and **All replays**. The win screen's **Your run** popup has the same **Save** and **Remove**.
 
 A community level's list of replays has those of its other versions too, tagged "Older version". Watching one (from anywhere) asks first: "Watch anyway" plays it on the version you have (the one you're in, the one whose popup you came from, or the downloaded one); it's marked "(older version)" while it plays, and may not play as it did.

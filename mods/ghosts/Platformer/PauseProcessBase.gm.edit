@@ -1,0 +1,15 @@
+# ghost: "Comparing to" in the pause menu, under the time, chosen as the editor's BPM is: Up from the buttons selects it, then
+# Left and Right change it. The menu is made taller for it as it's made (the time and notes move up, the buttons stay), and
+# the choice is added once the buttons are set up (as Replays' are: the two don't depend on each other).
+
+@@ after any-indent
+this.BODY_HEIGHT = (16 + (1.0 / 3.0)) * SW;
+@@ insert
+GHOST_MakePauseTaller(this); // ghost
+@@ end
+
+@@ after any-indent
+this.setupButtonsAfterInit();
+@@ insert
+GHOST_SetupPauseMenu(this); // ghost
+@@ end

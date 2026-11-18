@@ -7,7 +7,7 @@
   "category": "qol",
   "platforms": ["ps3", "psvita", "ps4", "rpcs3", "openegg"],
   "entities": [],
-  "dependencies": ["mod-core", "recording"],
+  "dependencies": ["mod-core", "recordings"],
   "exclude": ["tests"],
   "repositoryUrl": "https://gitlab.com/soundshaper/soundshaper"
 }

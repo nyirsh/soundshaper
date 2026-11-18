@@ -189,6 +189,12 @@ global REPLAYS_WatchReplay = function(replay, context) {
             win.exiting = true;
             win.Process.terminate();
         }
+        // with Ghost, a loading screen first, to choose what to compare to: Accept starts the replay
+        if (?GHOST_ShowGate && GHOST_ShowGate({ replays = REPLAYS, replay = replay, fromWin = fromWin, execute = function() {
+                    this.replays.watch(this.replay, { fromMenu = false, fromWin = this.fromWin });
+                } })) {
+            return true;
+        }
         return REPLAYS.watch(replay, { fromMenu = false, fromWin = fromWin });
     }
     // from a menu: the level is loaded, and the replay plays once it has
@@ -286,8 +292,6 @@ global REPLAYS_OnlineLevelLoaded = function(data, levelTable, errcode) {
     menu.exitNicely({
         levelData = levelTable,
         execute = function() {
-            global DONT_PRESS_X;
-            DONT_PRESS_X = true; // you chose to watch: no "press X" after it loads
             local proc = GameSystem.startNewProcessList("Platformer_Main", true);
             GameSystem.runProcess("ControllerConfig");
             proc.configure(null, null, "playOnline", null, null, this.levelData);
@@ -330,8 +334,6 @@ global REPLAYS_LoadLevel = function(replay) {
                     campaign = true,
                 });
                 GameMonkeyScript.setScriptCheckpoint();
-                global DONT_PRESS_X;
-                DONT_PRESS_X = true; // you chose to watch: no "press X" after it loads
                 local proc = GameSystem.startNewProcessList("Platformer_Main", true);
                 GameSystem.runProcess("ControllerConfig");
                 proc.configure(dir, track.baseFilename, "play");
@@ -360,8 +362,6 @@ global REPLAYS_LoadLevel = function(replay) {
             baseFilename = entry.id,
             difficulty = entry.difficulty,
         });
-        global DONT_PRESS_X;
-        DONT_PRESS_X = true;
         local proc = GameSystem.startNewProcessList("Platformer_Main", true);
         GameSystem.runProcess("ControllerConfig");
         proc.configure("offline", entry.id, "play");
@@ -377,28 +377,58 @@ global REPLAYS_LoadLevel = function(replay) {
 // Its popup: what it was, and Watch, Save, All replays (of the level) and Back. context: { winScreen }
 global REPLAYS_ShowRunPopup = function(replay, context) {
     global REPLAYS;
-    local lines = replay.level + "^" + REPLAYS_RunText(replay) + "^Played " + RECORDING_FormatDate(replay.date);
-    if (?replay.pb && replay.pb) {
-        lines = lines + "^A new best!";
-    } else if (?replay.prevBest) {
-        lines = lines + "^Your best: " + RECORDING_FormatTime(replay.prevBest.time) + ", " + replay.prevBest.notes + " notes";
+    local current = ?replay.currentRun && replay.currentRun; // the run so far, from the pause menu
+    local lines = replay.level + "^" + REPLAYS_RunText(replay);
+    local title = "Your run";
+    if (current) {
+        title = "Current run";
+        lines = lines + "^Not finished yet.";
+    } else {
+        lines = lines + "^Played " + RECORDING_FormatDate(replay.date);
+        if (?replay.pb && replay.pb) {
+            lines = lines + "^A new best!";
+        } else if (?replay.prevBest) {
+            lines = lines + "^Your best: " + RECORDING_FormatTime(replay.prevBest.time) + ", " + replay.prevBest.notes + " notes";
+        }
+    }
+    local keepText = "it's kept till you finish another run";
+    if (current) {
+        keepText = "you're asked about it when you go back from watching it";
     }
     if (?replay.savedID) {
         lines = lines + "^Saved.";
     } else {
-        lines = lines + "^Not saved: it's kept till you finish another run.";
+        lines = lines + "^Not saved: " + keepText + ".";
     }
-    REPLAYS_Popup("Your run", {
+    // Square saves it, or removes it once it's saved
+    local square = null;
+    if (?replay.savedID) {
+        square = { button = JOYSTICK0_SQUARE, text = "Remove", execute = function() {
+            REPLAYS_ConfirmDelete(this.replay.savedID, this.replay.level, {
+                replay = this.replay, context = this.context,
+                call = function() {
+                    this.replay.savedID = null;
+                    REPLAYS_ShowRunPopup(this.replay, this.context);
+                },
+            });
+        }, replay = replay, context = context };
+    } else {
+        square = { button = JOYSTICK0_SQUARE, text = "Save", execute = function() {
+            if (?this.replay.currentRun && this.replay.currentRun) {
+                RECORDING_KeepUnfinished(this.replay);
+            } else {
+                RECORDING_SaveRun(this.replay);
+            }
+            REPLAYS_ShowRunPopup(this.replay, this.context); // again, saying so
+        }, replay = replay, context = context };
+    }
+    REPLAYS_Popup(title, {
         { type = "text", text = lines },
     }, {
         { button = JOYSTICK0_ACCEPT, text = "Watch", execute = function() {
             REPLAYS_WatchReplay(this.replay, null);
         }, replay = replay },
-        { button = JOYSTICK0_SQUARE, text = "Save", disabled = ?replay.savedID, execute = function() {
-            global REPLAYS;
-            RECORDING_SaveRun(this.replay);
-            REPLAYS_ShowRunPopup(this.replay, this.context); // again, saying so
-        }, replay = replay, context = context },
+        square,
         { button = JOYSTICK0_TRIANGLE, text = "All replays", execute = function() {
             REPLAYS_ShowList(this.replay.key, this.replay.level, { levelID = this.replay.where.levelID });
         }, replay = replay },
@@ -637,40 +667,14 @@ global REPLAYS_ShowList = function(key, level, context) {
 // ---------------------------------------------------------------------------------------------------------------------
 // The pause menu: Resume, Retry, Replays, Exit
 
-// How many buttons the pause menu has along its bottom (Platformer/PauseProcessBase.gm draws the lines between them)
+// How many buttons the pause menu has along its bottom (Platformer/PauseProcessBase.gm draws the lines between them): its own
+// three; the replays are behind the round play button up by the heart
 global REPLAYS_PauseColumns = function(pause) {
-    if (?pause.replaysButton) {
-        return 4;
-    }
     return 3;
 };
 
-global REPLAYS_DrawPauseLabel = function(drawList) {
-    if (!this.isVisible()) {
-        return;
-    }
-    if (?this.selected && this.selected) {
-        drawList.pushMatrix();
-        drawList.translate(this.cx, this.cy, -5 * ZINCER);
-        drawList.scale(this.w, this.h);
-        drawList.setColour("cory_selected");
-        drawList.drawShape(this.parent.quadShape);
-        drawList.popMatrix();
-    }
-    drawList.pushMatrix();
-    drawList.translate(this.cx, this.cy);
-    FONTHELPER_SetBoldSmallFont(drawList);
-    if (?this.selected && this.selected) {
-        drawList.setColour(GAME_GetSelectedTextColourName());
-    } else {
-        drawList.setColour(GAME_GetSelectableTextColourName());
-    }
-    drawList.printUntranslated(-this.w / 2.0, this.w / 2.0, -this.parent.TEXT_HEIGHT / 3.0, 0, this.label,
-        this.parent.TEXT_HEIGHT, TEXTALIGN_CENTER);
-    drawList.popMatrix();
-};
-
-// Called as the pause menu is set up (Platformer/PauseProcessBase.gm): adds Replays between Retry and Exit
+// Called as the pause menu is set up (Platformer/PauseProcessBase.gm): adds the win screen's round play button, which opens
+// the run you're in the middle of (watch, save or remove it) and the level's replays
 global REPLAYS_SetupPauseMenu = function(pause) {
     if (!?pause.acceptButton || !?pause.retryButton || !?pause.exitButton || pause.isTrophyMode()) {
         return;
@@ -683,60 +687,47 @@ global REPLAYS_SetupPauseMenu = function(pause) {
     if (!?key) {
         return;
     }
-
-    local w = pause.WIDTH / 4.0;
-    pause.acceptButton.cx = w / 2.0;
-    pause.acceptButton.w = w;
-    pause.retryButton.cx = w * 1.5;
-    pause.retryButton.w = w;
-    pause.exitButton.cx = w * 3.5;
-    pause.exitButton.w = w;
-
-    local button = pause.addButton(w * 2.5, pause.BUTTON_HEIGHT / 2.0, w, pause.BUTTON_HEIGHT, null, null);
-    button.label = "Replays";
-    button.key = key;
-    button.drawLabel = REPLAYS_DrawPauseLabel;
-    button.onButtonRelease = function() {
-        if (this.isDisabled() || this.parent.isExiting()) {
-            return false;
-        }
-        local level = this.key;
-        local levelData = SAVEDATAHELPER_GetLevelData();
-        if (?levelData && ?levelData.trackName) {
-            level = "" + levelData.trackName;
-        }
-        local context = {};
-        local data = SAVEDATAHELPER_GetLevelData();
-        if (?data && ?data.levelID) {
-            context.levelID = "" + data.levelID;
-        }
-        REPLAYS_ShowList(this.key, level, context);
-        return true;
-    };
-    pause.replaysButton = button;
-
-    // and the win screen's play button, for the run you're in the middle of (what's asked first is in REPLAYS_WatchReplay)
-    local current = null;
+    local added = REPLAYS_AddPlayButton(pause, function() {
+        REPLAYS_ShowPausePopup(this);
+    });
+    added.button.key = key;
+    // the run so far (the game is paused: it doesn't change), as it is when the popup asks
+    added.button.run = null;
     if (?RECORDING_SnapshotRun) {
-        current = RECORDING_SnapshotRun();
+        added.button.run = RECORDING_SnapshotRun();
+        if (?added.button.run) {
+            added.button.run.currentRun = true;
+        }
     }
-    if (?current) {
-        REPLAYS_AddPlayButton(pause, function() {
-            local run = RECORDING_SnapshotRun();
-            if (?run) {
-                run.currentRun = true;
-                REPLAYS_WatchReplay(run, {});
-            }
-        });
-    }
+    pause.replaysButton = added.button;
+};
 
-    pause.retryButton.right = button;
-    button.left = pause.retryButton;
-    button.right = pause.exitButton;
-    pause.exitButton.left = button;
-    if (?pause.leaderboardButton) {
-        button.up = pause.leaderboardButton;
+// The play button's popup in the pause menu: the run so far, and the level's replays
+global REPLAYS_ShowPausePopup = function(button) {
+    if (?GameSystem.getProcess("Platformer_PopupProcess")) {
+        return;
     }
+    if (?button.run) {
+        REPLAYS_ShowRunPopup(button.run, {});
+        return;
+    }
+    local level = button.key;
+    local levelData = SAVEDATAHELPER_GetLevelData();
+    if (?levelData && ?levelData.trackName) {
+        level = "" + levelData.trackName;
+    }
+    local context = {};
+    if (?levelData && ?levelData.levelID) {
+        context.levelID = "" + levelData.levelID;
+    }
+    REPLAYS_Popup("Replays", {
+        { type = "text", text = level + "^No run yet: it's kept once you've played a little." },
+    }, {
+        { button = JOYSTICK0_TRIANGLE, text = "All replays", execute = function() {
+            REPLAYS_ShowList(this.key, this.level, this.context);
+        }, key = button.key, level = level, context = context },
+        { button = JOYSTICK0_CANCEL, text = "Back" },
+    });
 };
 
 // ---------------------------------------------------------------------------------------------------------------------

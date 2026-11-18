@@ -1,6 +1,6 @@
 # Mod core
 
-A core mod for other mods. It reads the `mods.json` that SoundShaper adds to the game (the mods that were installed, in the order they were applied) and gives scripts functions to ask about it. It also lets a mod bring a script of its own, loaded when the game starts, without editing any game file, and set a status that the Mods list shows.
+A core mod for other mods. It reads the `mods.json` that SoundShaper adds to the game (the mods that were installed, in the order they were applied) and gives scripts functions to ask about it. It also lets a mod bring a script of its own, loaded when the game starts, without editing any game file, and set a status that the Mods list shows, and register settings the player can change.
 
 A mod that uses it lists it in its `mod.json`:
 
@@ -58,4 +58,48 @@ A mod can say how it's doing in one short line, which the [Mods list](../mods-li
 MODCORE_SetStatus("my-mod", "Connected");
 ```
 
-The Mods list shows statuses as they are when it's opened.
+The Mods menu shows statuses as they are when it's opened.
+
+## Settings
+
+A mod registers its settings in its script (`SoundShaper/Mods/<id>/Main.gm`). The player changes them in Mods, on the mod's page, from the [Mods list](../mods-list), and they are saved in the savedata (`modsettings.json.z`):
+
+```
+MODSETTINGS_Register("my-mod", {
+    { id = "enabled", name = "Enabled", type = "toggle", defaultValue = true,
+      description = "Turns it all on or off.",
+      onChange = function(value) { MYMOD_SetEnabled(value); } },
+    { id = "volume", name = "Volume", type = "number", defaultValue = 5, min = 0, max = 10, step = 1 },
+    { id = "mode", name = "Mode", type = "choice", options = { "Easy", "Normal", "Hard" }, defaultValue = "Normal" },
+});
+
+if (MODSETTINGS_Get("my-mod", "enabled")) { ... }
+```
+
+| Function | |
+| --- | --- |
+| `MODSETTINGS_Register(modId, settings, title)` | Registers a mod's settings (from 0). `title` is what its page is called; its name in `mods.json` when not given. Registering again replaces them. |
+| `MODSETTINGS_Get(modId, id)` | The setting's value: what the player chose, or its default. |
+| `MODSETTINGS_Set(modId, id, value)` | Changes it from a script. It is saved, and `onChange` runs if the value is another. |
+
+A setting has:
+
+| Field | |
+| --- | --- |
+| `id` | Its key. |
+| `name` | What it is called in the menu. |
+| `type` | `"toggle"` (true or false; the default), `"choice"` or `"number"`. |
+| `defaultValue` | Its value until the player changes it. A toggle is `false`, a choice its first option, a number its `min`, when not given. |
+| `description` | A line shown under the list while it is chosen. |
+| `onChange` | Called, as a method of the setting, with the new value. |
+| `options` | For a choice: its options, from 0 (text or numbers). The value is the option itself. |
+| `min`, `max`, `step` | For a number: 0, 100 and 1 when not given. |
+
+Two more types hold no value, for the page to say or do something: `"info"` is a line of text, and `"button"` is one the player can press (accept). Both have `text`, a function that returns what is shown beside the name each time it is drawn, and a button has `onPress`.
+
+```
+{ id = "clear", name = "Clear", type = "button", onPress = function() { MYMOD_Clear(); } },
+{ id = "count", name = "Items", type = "info", text = function() { return "" + MYMOD_Count(); } },
+```
+
+A value that isn't one the setting allows (a choice that was removed, a number out of range) is read as the nearest one, or the default.

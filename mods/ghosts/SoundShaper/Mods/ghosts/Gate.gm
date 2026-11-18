@@ -1,0 +1,20 @@
+// A process of ghost's (see SoundShaper/Mods/ghosts/Main.gm), in a script of its own at the path its name gives ("_" for "/"),
+// as the engine finds processes by it. It does nothing but pause the game while it's there, as the pause menu does, while a
+// loading screen made for a replay waits for Accept.
+
+global SoundShaper_Mods_ghost_Gate = function(p) {
+    return table(
+        Process = p,
+
+        constructor = function() {
+        },
+
+        init = function() {
+            GameSystem.setAsPauseProcess(true, this.Process);
+            return true;
+        },
+
+        update = function(msElapsed) {
+        }
+    );
+};

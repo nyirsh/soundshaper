@@ -3,10 +3,10 @@
   "id": "mod-core",
   "version": 4,
   "author": "turecross321",
-  "description": "Gives other mods APIs to list installed mods, set a status shown in the Mods list and load their own scripts at startup.",
+  "description": "Gives other mods APIs to list installed mods, set a status shown in the Mods list, register settings and load their own scripts at startup.",
   "category": "library",
   "platforms": ["ps3", "psvita", "ps4", "rpcs3", "openegg"],
   "entities": [],
-  "changelog": "A mod's script is loaded from SoundShaper/Mods/<its id>/Main.gm, a folder of its own, instead of SoundShaper/Mods/<its id>.gm.",
+  "changelog": "Settings: mods register settings with MODSETTINGS_Register (toggles, choices, numbers, info lines and buttons), read them with MODSETTINGS_Get, and the player changes them in the Mods list. They are saved in the savedata. Also: a mod's script is loaded from SoundShaper/Mods/<its id>/Main.gm, a folder of its own, instead of SoundShaper/Mods/<its id>.gm.",
   "repositoryUrl": "https://gitlab.com/soundshaper/soundshaper"
 }

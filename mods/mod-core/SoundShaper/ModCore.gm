@@ -2,7 +2,7 @@
 //
 // Reads the mods.json SoundShaper adds to the game's data, once, and answers questions about it; loads each installed
 // mod's own script, SoundShaper/Mods/<its id>/Main.gm, when the game starts; and keeps a status each mod can set, which the
-// Mods list shows. See this mod's README.md.
+// Mods list shows, and the settings mods register. See this mod's README.md.
 
 global MODCORE;
 if (!?MODCORE) {
@@ -173,4 +173,291 @@ global MODCORE_LoadScripts = function() {
             }
         }
     }
+};
+
+// ======================================================================================================================
+// Settings: a mod registers settings, and the Mods list (the mods-list mod) shows them on each mod's page. Saved in the
+// savedata, as modsettings.json.z.
+
+global MODSETTINGS_FILE = "modsettings.json.z";
+
+global MODSETTINGS;
+if (!?MODSETTINGS) {
+    MODSETTINGS = {
+        mods = {},        // the registered settings, by mod id: { id, name, settings = { 0 = definition... }, count }
+        order = {},       // the ids, from 0, in the order they were registered
+        count = 0,
+        values = {},      // what is set, by mod id, then setting id
+        loaded = false,   // what is saved has been read
+        dirty = false,    // there is something to save
+        saving = false,   // an action is waiting to save
+    };
+}
+
+global MODSETTINGS_Log = function(text) {
+    MODCORE_Log("settings", text);
+};
+
+
+// Registers the settings of a mod. modId is the mod's own id, and settings are from 0:
+//
+//   MODSETTINGS_Register("my-mod", {
+//       { id = "volume", name = "Volume", type = "number", defaultValue = 5, min = 0, max = 10, step = 1 },
+//       { id = "enabled", name = "Enabled", type = "toggle", defaultValue = true,
+//         description = "Turns it all on or off.",
+//         onChange = function(value) { ... } },
+//       { id = "mode", name = "Mode", type = "choice", options = { "Easy", "Normal", "Hard" }, defaultValue = "Normal" },
+//   });
+//
+// A setting has `id` (its key), `name` (as it is shown), `type` ("toggle", "choice" or "number"), `defaultValue`, and
+// optionally `description` (shown while it is chosen) and `onChange` (called, as a method of the setting, with the new
+// value, when the player changes it or MODSETTINGS_Set does). A "choice" has `options` (from 0; any text or numbers; its
+// value is the option itself), a "number" has `min`, `max` and `step` (1 when not given). `title` can be given as a
+// third argument, for what the mod's page is called (its name in mods.json when not given).
+//
+// Two more types hold no value: "info" is a line of text (`text`, a function that returns what it says, called each
+// time it is drawn), and "button" is that with `onPress` (called when the player presses accept on it).
+//
+// Registering again replaces what the mod registered. Call it when the mod's script loads.
+global MODSETTINGS_Register = function(modId, settings, title) {
+    global MODSETTINGS;
+    local n = tableCount(settings);
+    local list = {};
+    for (i = 0; i < n; i += 1) {
+        local d = settings[i];
+        if (!?d.type) {
+            d.type = "toggle";
+        }
+        if (!?d.name) {
+            d.name = d.id;
+        }
+        if (d.type == "number") {
+            if (!?d.min) { d.min = 0; }
+            if (!?d.max) { d.max = 100; }
+            if (!?d.step) { d.step = 1; }
+        }
+        if (!?d.defaultValue && d.type != "info" && d.type != "button") {
+            if (d.type == "toggle") {
+                d.defaultValue = false;
+            } else if (d.type == "choice") {
+                d.defaultValue = d.options[0];
+            } else {
+                d.defaultValue = d.min;
+            }
+        }
+        list[i] = d;
+    }
+    if (!?MODSETTINGS.mods[modId]) {
+        MODSETTINGS.order[MODSETTINGS.count] = modId;
+        MODSETTINGS.count += 1;
+    }
+    MODSETTINGS.mods[modId] = { id = modId, title = title, settings = list, count = n };
+    MODSETTINGS_Log("settings for " + modId + ": " + n);
+};
+
+global MODSETTINGS_Find = function(modId, id) {
+    global MODSETTINGS;
+    local m = MODSETTINGS.mods[modId];
+    if (!?m) {
+        return null;
+    }
+    for (i = 0; i < m.count; i += 1) {
+        if (m.settings[i].id == id) {
+            return m.settings[i];
+        }
+    }
+    return null;
+};
+
+// Reads what is saved, once the save data is there (and the game isn't saving). What was set before is kept over it.
+global MODSETTINGS_Load = function() {
+    global MODSETTINGS;
+    global SAVE_DATA;
+    if (MODSETTINGS.loaded) {
+        return true;
+    }
+    if (!?SAVE_DATA || GAMEUPDATEDATA.isSaveBusy()) {
+        return false;
+    }
+    MODSETTINGS.loaded = true;
+    local file = GameMonkeyScript.loadTableFromCompressedJsonFile(MODSETTINGS_FILE, FILEHELPER_AREA_SAVEDATA);
+    if (?file && typeName(file) == "table" && ?file.mods && typeName(file.mods) == "table") {
+        foreach (modId and saved in file.mods) {
+            if (typeName(saved) == "table") {
+                if (!?MODSETTINGS.values[modId]) {
+                    MODSETTINGS.values[modId] = {};
+                }
+                foreach (id and v in saved) {
+                    if (!?MODSETTINGS.values[modId][id]) {
+                        MODSETTINGS.values[modId][id] = v;
+                    }
+                }
+            }
+        }
+    }
+    return true;
+};
+
+// Makes a value fit its setting: a toggle is true or false, a choice is one of its options, a number is in range and on a step
+global MODSETTINGS_Fit = function(d, v) {
+    if (d.type == "toggle") {
+        if (v) {
+            return true;
+        }
+        return false;
+    }
+    if (d.type == "choice") {
+        local n = tableCount(d.options);
+        for (i = 0; i < n; i += 1) {
+            if (d.options[i] == v) {
+                return v;
+            }
+        }
+        return d.defaultValue;
+    }
+    if (typeName(v) != "int" && typeName(v) != "float") {
+        return d.defaultValue;
+    }
+    if (v < d.min) {
+        return d.min;
+    }
+    if (v > d.max) {
+        return d.max;
+    }
+    return v;
+};
+
+// A mod's setting: what the player set, or its default (also when the mod hasn't registered it, or the savedata isn't
+// read yet, which it is by the time the main menu is up)
+global MODSETTINGS_Get = function(modId, id) {
+    global MODSETTINGS;
+    MODSETTINGS_Load();
+    local d = MODSETTINGS_Find(modId, id);
+    if (!?d) {
+        if (?MODSETTINGS.values[modId] && ?MODSETTINGS.values[modId][id]) {
+            return MODSETTINGS.values[modId][id];
+        }
+        return null;
+    }
+    if (?MODSETTINGS.values[modId] && ?MODSETTINGS.values[modId][id]) {
+        return MODSETTINGS_Fit(d, MODSETTINGS.values[modId][id]);
+    }
+    return d.defaultValue;
+};
+
+// Changes a setting (as if the player had), saves it, and tells the mod with its onChange (when the value is another)
+global MODSETTINGS_Set = function(modId, id, value) {
+    global MODSETTINGS;
+    MODSETTINGS_Load();
+    local d = MODSETTINGS_Find(modId, id);
+    if (?d) {
+        value = MODSETTINGS_Fit(d, value);
+    }
+    local before = MODSETTINGS_Get(modId, id);
+    if (!?MODSETTINGS.values[modId]) {
+        MODSETTINGS.values[modId] = {};
+    }
+    MODSETTINGS.values[modId][id] = value;
+    MODSETTINGS_Save();
+    if (?d && ?d.onChange && before != value) {
+        d.onChange(value);
+    }
+};
+
+// Saves the settings, once the game isn't saving anything else
+global MODSETTINGS_Save = function() {
+    global MODSETTINGS;
+    MODSETTINGS.dirty = true;
+    if (MODSETTINGS.saving) {
+        return;
+    }
+    MODSETTINGS.saving = true;
+    GAMEUPDATEDATA.registerAction({
+        update = function(msElapsed) {
+            global MODSETTINGS;
+            if (GAMEUPDATEDATA.isSaveBusy()) {
+                return false;
+            }
+            if (!MODSETTINGS.loaded) {
+                MODSETTINGS_Load(); // what is saved must be read first, or it would be lost
+                if (!MODSETTINGS.loaded) {
+                    return false;
+                }
+            }
+            MODSETTINGS.saving = false;
+            MODSETTINGS.dirty = false;
+            GameMonkeyScript.saveTableToCompressedJsonSaveRequest(MODSETTINGS_FILE, { v = 1, mods = MODSETTINGS.values });
+            GAMEUPDATEDATA.startSave(null);
+            return true;
+        }
+    });
+};
+
+// A setting's value as it is shown
+global MODSETTINGS_Format = function(d, v) {
+    if (d.type == "info" || d.type == "button") {
+        if (?d.text) {
+            return d.text();
+        }
+        return "";
+    }
+    if (d.type == "toggle") {
+        if (v) {
+            return "On";
+        }
+        return "Off";
+    }
+    return "" + v;
+};
+
+// Moves a setting on (dir 1) or back (dir -1): a toggle flips, a choice goes to the next option, a number steps. With
+// wrap, going past the end begins again (for the accept button).
+global MODSETTINGS_Step = function(modId, d, dir, wrap) {
+    if (d.type == "info" || d.type == "button") {
+        if (d.type == "button" && wrap && ?d.onPress) {
+            d.onPress();
+        }
+        return;
+    }
+    local v = MODSETTINGS_Get(modId, d.id);
+    if (d.type == "toggle") {
+        v = !v;
+    } else if (d.type == "choice") {
+        local n = tableCount(d.options);
+        local at = 0;
+        for (i = 0; i < n; i += 1) {
+            if (d.options[i] == v) {
+                at = i;
+            }
+        }
+        at += dir;
+        if (at < 0) {
+            if (wrap) { at = n - 1; } else { at = 0; }
+        } else if (at >= n) {
+            if (wrap) { at = 0; } else { at = n - 1; }
+        }
+        v = d.options[at];
+    } else {
+        v = v + dir * d.step;
+        if (v < d.min) {
+            if (wrap) { v = d.max; } else { v = d.min; }
+        } else if (v > d.max) {
+            if (wrap) { v = d.min; } else { v = d.max; }
+        }
+    }
+    MODSETTINGS_Set(modId, d.id, v);
+};
+
+// What a mod's page is called
+global MODSETTINGS_TitleOf = function(modId) {
+    global MODSETTINGS;
+    local m = MODSETTINGS.mods[modId];
+    if (?m && ?m.title) {
+        return m.title;
+    }
+    local entry = MODCORE_Get(modId);
+    if (?entry && ?entry.name) {
+        return entry.name;
+    }
+    return modId;
 };

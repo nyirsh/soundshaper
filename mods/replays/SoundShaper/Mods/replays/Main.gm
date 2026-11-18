@@ -114,12 +114,15 @@ if (!?REPLAYS) {
             proc.setGlobalVolume(1);
 
             local player = proc.player;
+            local noteTimes = this.noteTimes(replay);
+            local deathTimes = this.deathTimes(replay);
+            local landmarks = this.findLandmarks(proc);
             local r = {
                 replay = replay,
                 context = context,
-                noteTimes = this.noteTimes(replay), // when the run got each note, for the timeline
-                deathTimes = this.deathTimes(replay), // when the run died, for the timeline
-                landmarks = this.findLandmarks(proc), // what the panel fades for when it's behind it (and the player)
+                noteTimes = noteTimes, // when the run got each note, for the timeline
+                deathTimes = deathTimes, // when the run died, for the timeline
+                landmarks = landmarks, // what the panel fades for when it's behind it (and the player)
                 used = this.usedButtons(replay),    // the buttons it pressed: the controls show those
                 reader = reader,
                 proc = proc,
@@ -262,21 +265,29 @@ if (!?REPLAYS) {
         findLandmarks = function(proc) {
             local list = {};
             local n = 0;
-            local types = { "Platformer_EntityPacks_WinThing", "Platformer_EntityPacks_GameStuff_Checkpoint",
+            local types = {};
+            foreach (i and name in { "Platformer_EntityPacks_WinThing", "Platformer_EntityPacks_GameStuff_Checkpoint",
                 "Platformer_EntityPacks_GameStuff_CarCheckpoint", "Platformer_EntityPacks_GameStuff_ExplodingCarCheckpoint",
                 "Platformer_EntityPacks_GameStuff_FireflyCheckpoint", "Platformer_EntityPacks_GameStuff_PlayerCheckpoint",
                 "Platformer_EntityPacks_GameStuff_RollingCarCheckpoint", "Platformer_EntityPacks_GameStuff_RollingCarMediumCheckpoint",
-                "Platformer_EntityPacks_GameStuff_RollingCarSmallCheckpoint", "Platformer_EntityPacks_GameStuff_UFOCheckpoint" };
-            foreach (i and name in types) {
-                for (it = EntityManager.getAllEntities(name); it.isValid(); it.goToNext()) {
-                    list[n] = it.get();
+                "Platformer_EntityPacks_GameStuff_RollingCarSmallCheckpoint", "Platformer_EntityPacks_GameStuff_UFOCheckpoint" }) {
+                types[name] = true;
+            }
+            // where they were put in the level (their configureData: what the game reads too), once, as they don't move.
+            // All of the entities are looked at, and their type compared: asking for a type that isn't in the level crashed
+            // the PS3's game.
+            for (it = EntityManager.getAllEntities(); it.isValid(); it.goToNext()) {
+                local e = it.get();
+                if (?e && types[e.getTypeName()] && ?e.configureData && ?e.configureData.posX && ?e.configureData.posY) {
+                    list[n] = { x = e.configureData.posX, y = e.configureData.posY };
                     n += 1;
                 }
             }
             if (?proc.notePlants && ?proc.notePlants.size) {
                 for (i = 0; i < proc.notePlants.size; i += 1) {
-                    if (?proc.notePlants[i]) {
-                        list[n] = proc.notePlants[i];
+                    local note = proc.notePlants[i];
+                    if (?note && ?note.configureData && ?note.configureData.posX && ?note.configureData.posY) {
+                        list[n] = { x = note.configureData.posX, y = note.configureData.posY, note = i };
                         n += 1;
                     }
                 }
@@ -1385,20 +1396,13 @@ if (!?REPLAYS) {
             r.pt = t;
         },
 
-        // Every vehicle that has the player lets go of it (not with the sound of getting out)
+        // The vehicle that has the player lets go of it (not with the sound of getting out)
         dropVehicles = function(player) {
-            if (player.isInVehicle()) {
+            if (?player && player.isInVehicle()) {
                 local vehicle = player.getVehicleEntity();
                 if (?vehicle && ?vehicle.releasePlayer) {
                     vehicle.bShouldPlayPlayerExitSound = false;
                     vehicle.releasePlayer();
-                }
-            }
-            for (it = EntityManager.getAllEntities(); it.isValid(); it.goToNext()) {
-                local e = it.get();
-                if (?e && ?e.getIsVehicle && e.getIsVehicle() && ?e.controlledPlayer && ?e.releasePlayer) {
-                    e.bShouldPlayPlayerExitSound = false;
-                    e.releasePlayer();
                 }
             }
         },
@@ -1873,15 +1877,17 @@ if (!?REPLAYS) {
                 if (target > 0.25 && ?dims && dims.x > 0 && dims.y > 0 && ?r.landmarks) {
                     local camX = Video.getCameraPosX();
                     local camY = Video.getCameraPosY();
-                    foreach (i and e in r.landmarks) {
-                        if (?e && ?e.PhysicsData) {
-                            local p = e.PhysicsData.getPos();
-                            local lx = (p.x - camX) / dims.x + 0.5;
-                            local ly = (p.y - camY) / dims.y + 0.5;
-                            if (lx > left - m && lx < right + m && ly > bottom - m && ly < top + m) {
-                                target = 0.25;
-                                break;
-                            }
+                    local notes = r.proc.notePlants;
+                    foreach (i and p in r.landmarks) {
+                        // a note that's been got is gone from the screen: it doesn't count
+                        if (?p.note && ?notes && (notes[p.note].isGot() || notes[p.note].isGetting())) {
+                            continue;
+                        }
+                        local lx = (p.x - camX) / dims.x + 0.5;
+                        local ly = (p.y - camY) / dims.y + 0.5;
+                        if (lx > left - m && lx < right + m && ly > bottom - m && ly < top + m) {
+                            target = 0.25;
+                            break;
                         }
                     }
                 }

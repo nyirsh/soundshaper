@@ -1,0 +1,511 @@
+// SoundShaper Mods list (the mods-list mod): the settings menu's Mods, and the page for the settings other mods register.
+//
+// - Mods opens one menu with a button for each installed mod; its page shows what it is, its status and its settings.
+//   What is about all of them is above the list.
+// - The settings it shows are the ones mods register with mod-core (MODSETTINGS_*, see mod-core's README.md).
+//
+// They're the game's own popups (Platformer_PopupProcess), with the list drawn in one.
+
+global MODSLIST_POPUP_W = SW * 4.0 * 10.0;
+
+// ======================================================================================================================
+// the menus
+
+// A popup of the game's, with these body items and buttons ({ button, text, execute, exit })
+global MODSLIST_Popup = function(title, body, buttons) {
+    local buttonTable = {};
+    local n = 0;
+    foreach (i and b in buttons) {
+        local exit = true;
+        if (?b.exit) {
+            exit = b.exit;
+        }
+        // (the button's own table is its data: its execute is called on it, with what else it has)
+        if (!?b.execute) {
+            b.execute = function() {};
+        }
+        buttonTable[n] = { button = b.button, text = b.text, exit = exit, data = b };
+        n += 1;
+    }
+    local proc = GameSystem.runProcess("Platformer_PopupProcess");
+    proc.configure({ { width = MODSLIST_POPUP_W, titleTable = { text = title }, bodyTable = body, buttonTable = buttonTable } });
+    return proc;
+};
+
+// A list of rows, drawn in a popup's body: up and down choose one, left and right (or what handler says) change it.
+// rows are from 0: { label, valueText (a method, for the value on the right), description }. emptyText says why there are none.
+global MODSLIST_ListBody = function(rows, emptyText, handler, shown) {
+    local ROWS = shown;
+    local ROW_H = SW * 2.4;
+    local DESC_H = 0;
+    for (i = 0; i < tableCount(rows); i += 1) {
+        if (?rows[i].description) {
+            DESC_H = SW * 3.0;
+        }
+    }
+    local GAP = SW * 1.5;      // between what is above the list and the list
+    local n = tableCount(rows);
+    // when it doesn't all fit, a scrollbar at the right of the rows
+    local ROW_W = MODSLIST_POPUP_W - SW * 3.5;   // the rows are left aligned, leaving room for it
+    local trackH = ROWS * ROW_H * 0.9;
+    local thumbH = trackH;
+    if (n > ROWS) {
+        thumbH = trackH * ROWS / n;
+        if (thumbH < SW * 1.0) {
+            thumbH = SW * 1.0;
+        }
+    }
+    return {
+        type = "function",
+        height = ROWS * ROW_H + DESC_H + GAP,
+        rows = rows,
+        n = n,
+        sel = 0,
+        first = 0,               // the top row shown
+        shown = ROWS,
+        rowH = ROW_H,
+        descH = DESC_H,
+        baseY = DESC_H,          // where the rows' bottom is
+        trackH = trackH,
+        thumbH = thumbH,
+        trackShape = VIDEOHELPER_DrawFilledRoundedRectCentered(null, 0, 0, 0, SW * 0.25, trackH, 0.5),
+        thumbShape = VIDEOHELPER_DrawFilledRoundedRectCentered(null, 0, 0, 0, SW * 0.25, thumbH, 0.5),
+        emptyText = emptyText,
+        handler = handler,       // { adjust(row, dir) } for left and right; may be null
+        width = ROW_W,
+        rowShape = VIDEOHELPER_DrawFilledRoundedRectCentered(null, 0, 0, 0, ROW_W, ROW_H * 0.9, 0.15),
+
+        selected = function() {
+            if (this.n == 0) {
+                return null;
+            }
+            return this.rows[this.sel];
+        },
+
+        move = function(d) {
+            if (this.n == 0) {
+                return;
+            }
+            this.sel += d;
+            if (this.sel < 0) {
+                this.sel = 0;
+            } else if (this.sel >= this.n) {
+                this.sel = this.n - 1;
+            }
+            if (this.sel < this.first) {
+                this.first = this.sel;
+            } else if (this.sel >= this.first + this.shown) {
+                this.first = this.sel - this.shown + 1;
+            }
+        },
+
+        onKeyPress = function(kc) {
+            if (kc == JOYSTICK0_UP || kc == JOYSTICK0_LS_UP || kc == KEYBOARD_UP) {
+                this.move(-1);
+            } else if (kc == JOYSTICK0_DOWN || kc == JOYSTICK0_LS_DOWN || kc == KEYBOARD_DOWN) {
+                this.move(1);
+            } else if (?this.handler && this.n > 0) {
+                if (kc == JOYSTICK0_LEFT || kc == JOYSTICK0_LS_LEFT || kc == KEYBOARD_LEFT) {
+                    this.handler.adjust(this.rows[this.sel], -1);
+                } else if (kc == JOYSTICK0_RIGHT || kc == JOYSTICK0_LS_RIGHT || kc == KEYBOARD_RIGHT) {
+                    this.handler.adjust(this.rows[this.sel], 1);
+                }
+            }
+        },
+
+        // (a popup's function item draws from the popup's left edge: this puts the rows against the left margin)
+        draw = function(drawList) {
+            drawList.pushMatrix();
+            drawList.translate(SW + this.width / 2.0, 0);
+            this.drawRows(drawList);
+            drawList.popMatrix();
+        },
+
+        drawRows = function(drawList) {
+            local text = SW * 1.15;
+            local left = -this.width / 2.0 + SW * 0.6;
+            local right = this.width / 2.0 - SW * 0.6;
+            if (this.n == 0) {
+                FONTHELPER_SetNormalSmallFont(drawList);
+                drawList.setColour("cory_brown");
+                drawList.printUntranslated(left, right, (this.shown * this.rowH + this.baseY) / 2.0, 0, this.emptyText, text,
+                    TEXTALIGN_CENTER);
+                return;
+            }
+            for (r = 0; r < this.shown; r += 1) {
+                local i = this.first + r;
+                if (i >= this.n) {
+                    break;
+                }
+                local e = this.rows[i];
+                local cy = (this.shown - r - 0.5) * this.rowH + this.baseY;
+                if (i == this.sel) {
+                    drawList.pushMatrix();
+                    drawList.translate(0, cy);
+                    drawList.setColour("cory_selected");
+                    drawList.drawShape(this.rowShape);
+                    drawList.popMatrix();
+                }
+                drawList.setColour("cory_brown");
+                FONTHELPER_SetBoldSmallFont(drawList);
+                drawList.printUntranslated(left, left + this.width * 0.48, cy - text / 3.0, 0, e.label, text,
+                    TEXTALIGN_LEFT | TEXTCUTOFF_ELLIPSES);
+                if (?e.valueText) {
+                    FONTHELPER_SetNormalSmallFont(drawList);
+                    local value = e.valueText();
+                    if (i == this.sel && ?this.handler && ?e.def && e.def.type != "info" && e.def.type != "button") {
+                        value = "< " + value + " >";
+                    }
+                    drawList.printUntranslated(left + this.width * 0.5, right, cy - text / 3.0, 0, value, text, TEXTALIGN_RIGHT);
+                }
+            }
+            // what is out of sight: a scrollbar
+            if (this.n > this.shown) {
+                local trackX = this.width / 2.0 + SW * 1.0;
+                local top = this.baseY + this.shown * this.rowH / 2.0 + this.trackH / 2.0;
+                drawList.pushMatrix();
+                drawList.translate(trackX, this.baseY + this.shown * this.rowH / 2.0);
+                drawList.setColour("cory_brown", 0.25);
+                drawList.drawShape(this.trackShape);
+                drawList.popMatrix();
+                local travel = this.trackH - this.thumbH;
+                local at = 0.0;
+                if (this.n > this.shown) {
+                    at = travel * this.first / (this.n - this.shown);
+                }
+                drawList.pushMatrix();
+                drawList.translate(trackX, top - this.thumbH / 2.0 - at);
+                drawList.setColour("cory_orange");
+                drawList.drawShape(this.thumbShape);
+                drawList.popMatrix();
+            }
+            // what the chosen one says
+            local sel = this.rows[this.sel];
+            if (?sel.description) {
+                drawList.setColour("cory_brown");
+                drawList.printUntranslated(left, right, this.descH / 2.0 + text / 2.0, 0, sel.description, text,
+                    TEXTALIGN_CENTER);
+            }
+        },
+    };
+};
+
+// display names for the category strings in mods.json; anything not listed here is shown as written
+global MODSLIST_CATEGORIES = {
+    qol = "Quality of Life", custom_content = "Custom Content", unused_content = "Unused Content", graphics = "Graphics",
+    cheat = "Cheats", debug = "Debug", online = "Online", library = "Libraries", other = "Other"
+};
+
+global MODSLIST_PLATFORMS = { ps3 = "PS3", psvita = "PS Vita", ps4 = "PS4", rpcs3 = "RPCS3", openegg = "OpenEgg" };
+
+// a list of strings as "a, b, c", each shown as lookup has it (when it has it)
+global MODSLIST_JoinList = function(list, lookup) {
+    local s = "";
+    local n = tableCount(list);
+    for (k = 0; k < n; k += 1) {
+        local v = list[k];
+        if (?lookup[v]) {
+            v = lookup[v];
+        }
+        if (k > 0) {
+            s = s + ", ";
+        }
+        s = s + v;
+    }
+    return s;
+};
+
+global MODSLIST_CategoryName = function(m) {
+    local cat = "other";
+    if (?m.category) {
+        cat = m.category;
+    }
+    if (?MODSLIST_CATEGORIES[cat]) {
+        return MODSLIST_CATEGORIES[cat];
+    }
+    return cat;
+};
+
+global MODSLIST_SettingCount = function(m) {
+    global MODSETTINGS;
+    if (?m.id && ?MODSETTINGS.mods[m.id]) {
+        local reg = MODSETTINGS.mods[m.id];
+        local n = 0;
+        for (i = 0; i < reg.count; i += 1) {
+            if (reg.settings[i].type != "info") {
+                n += 1;
+            }
+        }
+        return n;
+    }
+    return 0;
+};
+
+// Lines of text in a scrolling area of a set height (the right stick scrolls it, and it shows its own scrollbar), so a mod with a
+// long description doesn't make its page taller than the screen. Made the way the credits popup's is.
+global MODSLIST_ScrollBody = function(lines, height) {
+    global CREDITS_CHUNKS_CONFIG;
+    local chunks = {};
+    local n = tableCount(lines);
+    for (i = 0; i < n; i += 1) {
+        chunks[i] = { text = lines[i] };
+    }
+    // measure each line
+    local y = CREDITS_CHUNKS_CONFIG.defaultYInc * 3;
+    local pi = PRINTINFO();
+    local fudge = SW;
+    local right = MODSLIST_POPUP_W - POPUP_DEFAULT_LEFTRIGHTMARGIN - fudge;
+    pi.shouldDraw = false;
+    local drawList = Video.createDynamicDrawList(128*8*16, 128*8*128);
+    drawList.setDebugID("mods details");
+    drawList.setupWorldView();
+    for (i = tableCount(chunks) - 1; ?chunks[i]; i -= 1) {
+        local t = chunks[i];
+        drawList.reset();
+        t.fontFn = CREDITS_CHUNKS_CONFIG.defaultFontFn;
+        t.yinc = CREDITS_CHUNKS_CONFIG.defaultYInc;
+        t.alignment = CREDITS_CHUNKS_CONFIG.alignment;
+        t.fontFn(drawList);
+        t.x = 0;
+        t.right = right;
+        drawList.print(t.x, t.right, 0, 0, t.text, t.yinc, t.alignment, pi);
+        local ofsy = 0 - pi.bottom;
+        t.y = y + ofsy;
+        t.miny = t.y + pi.bottom;
+        t.maxy = t.y + pi.top;
+        y += pi.top - pi.bottom;
+    }
+    drawList.reset();
+    y -= SW*1.69;   // same blank-space fudge the credits popup uses
+    return {
+        type = "customVerticalScrolling",
+        lStickScrolls = false,   // the left stick is for the list below; the right one scrolls this
+        maxScrollSpeed = SW/(17.0+3.0),
+        height = height,
+        scrollableHeight = y,
+        drawList = drawList,
+        chunks = chunks,
+        draw = function(parentDrawList) {
+            this.drawList.reset();
+            this.drawList.pushAttributes();
+            this.drawList.setAttrDepthTest(false);
+            this.drawList.setAttrDepthWrite(false);
+            this.drawList.pushMatrix();
+            this.drawList.translate(this.left, this.bottom);
+            this.drawList.setColour("cory_brown");
+            local chunks = this.chunks;
+            for (i = tableCount(chunks) - 1; ?chunks[i]; i -= 1) {
+                local t = chunks[i];
+                if (this.bottom + t.miny > this.visibleTop) { break; }
+                if (this.bottom + t.maxy < this.visibleBottom) { continue; }
+                t.fontFn(this.drawList);
+                this.drawList.print(t.x, t.right, t.y, 0, t.text, t.yinc, t.alignment);
+            }
+            this.drawList.popMatrix();
+            this.drawList.popAttributes();
+            parentDrawList.callDrawList(this.drawList);
+        },
+    };
+};
+
+// The Mods menu (in the settings menu): a button for each installed mod, with settings to change first, then status. Above them, what is about all of them.
+global MODSLIST_ShowMenu = function() {
+    if (?GameSystem.getProcess("Platformer_PopupProcess")) {
+        return;
+    }
+    MODSLIST_OpenMenu();
+};
+
+// (the same, from a popup's button, as Back does: the popup that is closing is still there then)
+global MODSLIST_OpenMenu = function() {
+    local installed = MODCORE_GetAll();
+    local n = MODCORE_GetCount();
+
+    // the mods with settings to change first, then those with a status, then the rest (each in the order they were applied)
+    local groups = { {}, {}, {} };
+    local entityTotal = 0;
+    for (i = 0; i < n; i += 1) {
+        local m = installed[i];
+        local g = 2;
+        if (MODSLIST_SettingCount(m) > 0) {
+            g = 0;
+        } else if (?m.id && ?MODCORE_GetStatus(m.id)) {
+            g = 1;
+        }
+        local list = groups[g];
+        list[tableCount(list)] = m;
+        if (?m.entities) {
+            entityTotal += tableCount(m.entities);
+        }
+    }
+    local rows = {};
+    local count = 0;
+    for (c = 0; c < 3; c += 1) {
+        local list = groups[c];
+        for (j = 0; j < tableCount(list); j += 1) {
+            local m = list[j];
+            rows[count] = {
+                label = m.name + " v" + m.version,
+                mod = m,
+                valueText = function() {
+                    local hasStatus = false;
+                    if (?this.mod.id && ?MODCORE_GetStatus(this.mod.id)) {
+                        hasStatus = true;
+                    }
+                    local settings = MODSLIST_SettingCount(this.mod);
+                    local text = "";
+                    if (hasStatus) {
+                        text = "Status";
+                    }
+                    if (settings > 0) {
+                        if (hasStatus) {
+                            text = text + " + ";
+                        }
+                        if (settings == 1) {
+                            text = text + "1 setting";
+                        } else {
+                            text = text + settings + " settings";
+                        }
+                    }
+                    if (text != "") {
+                        text = text + " available";
+                    }
+                    return text;
+                },
+            };
+            count += 1;
+        }
+    }
+
+    // what isn't about one mod
+    local generatedBy = "SoundShaper";
+    if (?MODCORE_GetGeneratedBy()) {
+        generatedBy = MODCORE_GetGeneratedBy();
+    }
+    local info = "Mods installed: " + n;
+    if (entityTotal > 0) {
+        info = info + "^Custom entities: " + entityTotal;
+    }
+    info = info + "^Managed by " + generatedBy + " (" + MODCORE_GetPlatformName(null) + ")";
+
+    local body = MODSLIST_ListBody(rows, "No mods loaded.", null, 5);
+    MODSLIST_Popup("Mods", { { type = "text", text = info }, body }, {
+        { button = JOYSTICK0_ACCEPT, text = "Open", execute = function() {
+            local e = this.body.selected();
+            if (?e) {
+                MODSLIST_ShowMod(e.mod);
+            }
+        }, body = body },
+        { button = JOYSTICK0_CANCEL, text = "Back" },
+    });
+};
+
+// One mod: what it is, how it is doing, what it needs, and its settings (left and right change the chosen one; accept
+// does too, going round)
+global MODSLIST_ShowMod = function(m) {
+    global MODSETTINGS;
+    local namesById = {};
+    local neededBy = {};
+    local installed = MODCORE_GetAll();
+    local n = MODCORE_GetCount();
+    for (i = 0; i < n; i += 1) {
+        if (?installed[i].id) {
+            namesById[installed[i].id] = installed[i].name;
+        }
+    }
+    for (i = 0; i < n; i += 1) {
+        local o = installed[i];
+        if (?o.dependencies && ?m.id) {
+            for (d = 0; d < tableCount(o.dependencies); d += 1) {
+                if (o.dependencies[d] == m.id) {
+                    if (?neededBy[m.id]) {
+                        neededBy[m.id] = neededBy[m.id] + ", " + o.name;
+                    } else {
+                        neededBy[m.id] = o.name;
+                    }
+                }
+            }
+        }
+    }
+
+    local first = "v" + m.version;
+    if (?m.author) {
+        first = first + " by " + m.author;
+    }
+    if (?m.id) {
+        first = first + " - " + m.id;
+    }
+    local lines = {};
+    lines[0] = first;
+    if (?m.description) {
+        lines[tableCount(lines)] = ("" + m.description);
+    }
+    if (?m.dependencies && tableCount(m.dependencies) > 0) {
+        lines[tableCount(lines)] = ("Needs: " + MODSLIST_JoinList(m.dependencies, namesById));
+    }
+    if (?m.id && ?neededBy[m.id]) {
+        lines[tableCount(lines)] = ("Needed by: " + neededBy[m.id]);
+    }
+    if (?m.entities && tableCount(m.entities) > 0) {
+        lines[tableCount(lines)] = ("Adds entities: " + MODSLIST_JoinList(m.entities, {}));
+    }
+    if (?m.platforms && tableCount(m.platforms) > 0) {
+        lines[tableCount(lines)] = ("Works on: " + MODSLIST_JoinList(m.platforms, MODSLIST_PLATFORMS));
+    }
+
+    local buttons = {};
+    local rows = {};
+    // its status, if it has one, as an info row at the top of the settings
+    local at = 0;
+    if (?m.id && ?MODCORE_GetStatus(m.id)) {
+        rows[0] = {
+            label = "Status",
+            modId = m.id,
+            def = { id = "status", name = "Status", type = "info", text = function() { return MODCORE_GetStatus(this.modId); },
+                modId = m.id },
+            valueText = function() {
+                return MODCORE_GetStatus(this.modId);
+            },
+        };
+        at = 1;
+    }
+    if (?m.id && ?MODSETTINGS.mods[m.id]) {
+        local reg = MODSETTINGS.mods[m.id];
+        for (i = 0; i < reg.count; i += 1) {
+            local d = reg.settings[i];
+            rows[at + i] = {
+                label = d.name,
+                description = d.description,
+                modId = m.id,
+                def = d,
+                valueText = function() {
+                    return MODSETTINGS_Format(this.def, MODSETTINGS_Get(this.modId, this.def.id));
+                },
+            };
+        }
+    }
+    // (the right stick scrolls the details; the list below has the d-pad and the left stick)
+    local detailsH = SW * 2.0 * 2 * 1.6;
+    if (tableCount(rows) == 0) {
+        detailsH = SW * 2.0 * 2 * 3.5;
+    }
+    local items = { MODSLIST_ScrollBody(lines, detailsH) };
+    if (tableCount(rows) > 0) {
+        local body = MODSLIST_ListBody(rows, "", {
+            adjust = function(row, dir) {
+                MODSETTINGS_Step(row.modId, row.def, dir, false);
+            },
+        }, 3);
+        items[1] = body;
+        buttons[0] = { button = JOYSTICK0_ACCEPT, text = "Select", exit = false, execute = function() {
+            local e = this.body.selected();
+            if (?e) {
+                MODSETTINGS_Step(e.modId, e.def, 1, true);
+            }
+        }, body = body };
+        buttons[1] = { button = JOYSTICK0_CANCEL, text = "Back", execute = function() { MODSLIST_OpenMenu(); } };
+    } else {
+        buttons[0] = { button = JOYSTICK0_CANCEL, text = "Back", execute = function() { MODSLIST_OpenMenu(); } };
+    }
+    MODSLIST_Popup(m.name, items, buttons);
+};

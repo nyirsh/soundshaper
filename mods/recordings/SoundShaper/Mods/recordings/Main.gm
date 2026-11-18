@@ -18,6 +18,7 @@
 // The format
 
 global RECORDING_VERSION = 1;               // a replay's "v"
+global RECORDING_WIN_WAIT_MS = 4000;       // how long after winning to wait for the game's own time
 global RECORDING_SAMPLE_MS = 50;            // a sample every 50 ms of the play timer
 global RECORDING_UNITS_PER_SW = 16;         // positions are in 1/16 of a grid cell (SW)
 global RECORDING_SMALL = 30;                // a small sample's steps are -30..30: characters 0..60
@@ -54,7 +55,9 @@ global RECORDING_FLAG_WON = 4;
 global RECORDING_FLAG_VEHICLE = 8;          // in a vehicle (the player is hidden in it)
 global RECORDING_FLAG_CONTROLLED = 16;      // something has the player (a pipe, an elevator, a vehicle): it moves it
 
-global RECORDING_MAX_MS = 20 * 60 * 1000;   // a run longer than this stops being recorded (and is not kept)
+global RECORDING_MAX_MS = 200 * 60 * 1000;   // a run longer than this stops being recorded (and is not kept)
+global RECORDING_PART_CHARS = 100000;      // a run's samples are kept in parts of about this many characters (100 KB: about 40
+                                            // minutes at 20 samples a second), so a long run is never one big string
 global RECORDING_CHUNK = 512;               // characters per piece of a recording's string, while it is recorded
 global RECORDING_SNAP_SW = 4;               // moving farther than this many cells in a frame is a teleport (a respawn)
 global RECORDING_FPS_MS = 500;              // the frame rate is measured over this long
@@ -216,6 +219,25 @@ global RECORDING_Join = function(parts, n) {
     return parts[0];
 };
 
+// The characters in a replay's samples, all its parts
+global RECORDING_DataSize = function(replay) {
+    local size = replay.data.Length();
+    if (?replay.more) {
+        foreach (k and part in replay.more) {
+            size += part.Length();
+        }
+    }
+    return size;
+};
+
+// An encoder with the sample interval and longest run the settings say
+global RECORDING_NewEncoder = function() {
+    local e = RECORDING_Encoder();
+    e.sampleMs = 1000 / MODSETTINGS_Get("recordings", "samplesPerSecond");
+    e.maxMs = MODSETTINGS_Get("recordings", "maxMinutes") * 60 * 1000;
+    return e;
+};
+
 // A recording: give it each frame's play time (ms), world position and flags with frame(), and it keeps a sample every
 // RECORDING_SAMPLE_MS of play time, at the position the player was at then (between the frames around it), as a step from
 // the sample before:
@@ -233,9 +255,14 @@ global RECORDING_Encoder = function() {
         started = false,
         finished = false,
         tooLong = false,
+        sampleMs = RECORDING_SAMPLE_MS, // the time between samples (the setting)
+        maxMs = RECORDING_MAX_MS,       // the longest run kept (the setting)
         n = 0,                // samples so far
         nextT = 0,            // the play time of the next sample
-        chunks = {},          // the string so far, in pieces
+        parts = {},           // the parts closed so far (strings), from 0
+        nparts = 0,
+        partLen = 0,          // the characters in the part being built
+        chunks = {},          // the part being built, in pieces
         nchunks = 0,
         buf = "",             // the piece being built
         x0 = 0, y0 = 0, f0 = 0,
@@ -248,10 +275,20 @@ global RECORDING_Encoder = function() {
 
         put = function(s) {
             this.buf = this.buf + s;
+            this.partLen += s.Length();
             if (this.buf.Length() >= RECORDING_CHUNK) {
                 this.chunks[this.nchunks] = this.buf;
                 this.nchunks += 1;
                 this.buf = "";
+            }
+            // (only between tokens, so none is split over two parts; the next part goes on from the last sample)
+            if (this.partLen >= RECORDING_PART_CHARS) {
+                this.parts[this.nparts] = this.partData();
+                this.nparts += 1;
+                this.chunks = {};
+                this.nchunks = 0;
+                this.buf = "";
+                this.partLen = 0;
             }
         },
 
@@ -270,7 +307,7 @@ global RECORDING_Encoder = function() {
             if (this.n == 0) {
                 return;
             }
-            local last = (this.n - 1) * RECORDING_SAMPLE_MS;
+            local last = (this.n - 1) * this.sampleMs;
             while (this.evHead < this.evTail) {
                 local e = this.evq[this.evHead];
                 if (?before && e.t >= before) {
@@ -342,9 +379,10 @@ global RECORDING_Encoder = function() {
             // a teleport (a respawn) happened at this frame: the samples before it are where it was
             local snap = t <= this.pt || mx > far || mx < -far || my > far || my < -far;
             while (this.nextT <= t) {
-                if (this.nextT > RECORDING_MAX_MS) {
+                if (this.nextT > this.maxMs) {
                     this.tooLong = true;
                     this.chunks = null; // not kept: give its memory back now
+                    this.parts = {};
                     this.buf = "";
                     this.evq = {};
                     break;
@@ -362,7 +400,7 @@ global RECORDING_Encoder = function() {
                     }
                     this.emit(this.px + mx * a, this.py + my * a, f);
                 }
-                this.nextT += RECORDING_SAMPLE_MS;
+                this.nextT += this.sampleMs;
             }
             this.pt = t;
             this.px = x;
@@ -370,14 +408,40 @@ global RECORDING_Encoder = function() {
             this.pf = flags;
         },
 
-        // The samples so far, as one string (after finish(), the whole run's)
-        getData = function() {
-            local parts = {};
+        // The part being built, as one string
+        partData = function() {
+            local pieces = {};
             for (i = 0; i < this.nchunks; i += 1) {
-                parts[i] = this.chunks[i];
+                pieces[i] = this.chunks[i];
             }
-            parts[this.nchunks] = this.buf;
-            return RECORDING_Join(parts, this.nchunks + 1);
+            pieces[this.nchunks] = this.buf;
+            return RECORDING_Join(pieces, this.nchunks + 1);
+        },
+
+        // The samples so far, as one string (copies them all: a replay keeps them in parts)
+        getData = function() {
+            local all = {};
+            for (i = 0; i < this.nparts; i += 1) {
+                all[i] = this.parts[i];
+            }
+            all[this.nparts] = this.partData();
+            return RECORDING_Join(all, this.nparts + 1);
+        },
+
+        // Puts the samples so far in a replay: the first part as `data`, the others, if any, in `more` (from 0)
+        setData = function(replay) {
+            local last = this.partData();
+            if (this.nparts == 0) {
+                replay.data = last;
+                return;
+            }
+            replay.data = this.parts[0];
+            local more = {};
+            for (i = 1; i < this.nparts; i += 1) {
+                more[i - 1] = this.parts[i];
+            }
+            more[this.nparts - 1] = last;
+            replay.more = more;
         },
 
         // The replay of the run so far, with what's in info: the recording goes on (an unfinished run, to keep)
@@ -385,16 +449,16 @@ global RECORDING_Encoder = function() {
             this.writeEvents(null);
             local replay = {
                 v = RECORDING_VERSION,
-                ms = RECORDING_SAMPLE_MS,
+                ms = this.sampleMs,
                 q = RECORDING_UNITS_PER_SW,
                 x = this.x0,
                 y = this.y0,
                 f = this.f0,
                 n = this.n,
-                data = this.getData(),
                 date = SYSTEM_getUNIXTimestamp(),
                 os = SYSTEM_GetOSID(),
             };
+            this.setData(replay);
             if (?info) {
                 foreach (k and v in info) {
                     replay[k] = v;
@@ -408,21 +472,22 @@ global RECORDING_Encoder = function() {
         finish = function(info) {
             this.writeEvents(null);
             this.finished = true;
-            local data = this.getData();
-            this.chunks = null;
-            this.buf = "";
             local replay = {
                 v = RECORDING_VERSION,
-                ms = RECORDING_SAMPLE_MS,
+                ms = this.sampleMs,
                 q = RECORDING_UNITS_PER_SW,
                 x = this.x0,
                 y = this.y0,
                 f = this.f0,
                 n = this.n,
-                data = data,
                 date = SYSTEM_getUNIXTimestamp(),
                 os = SYSTEM_GetOSID(),
             };
+            this.setData(replay);
+            this.chunks = null;
+            this.parts = {};
+            this.nparts = 0;
+            this.buf = "";
             if (?info) {
                 foreach (k and v in info) {
                     replay[k] = v;
@@ -439,7 +504,7 @@ global RECORDING_Encoder = function() {
 // again from the start (and gives the events again). Returns null for something that isn't a replay.
 global RECORDING_Reader = function(replay) {
     if (!?replay || typeName(replay) != "table" || !?replay.v || replay.v != RECORDING_VERSION
-            || !?replay.data || typeName(replay.data) != "string" || !?replay.n || replay.n < 1
+            || !?replay.data || typeName(replay.data) != "string" || (?replay.more && typeName(replay.more) != "table") || !?replay.n || replay.n < 1
             || !?replay.ms || replay.ms < 1 || !?replay.q || replay.q < 1) {
         return null;
     }
@@ -447,6 +512,7 @@ global RECORDING_Reader = function(replay) {
         replay = replay,
         data = replay.data,
         len = replay.data.Length(),
+        part = 0,                 // the part being read: 0 is replay.data, k is replay.more[k - 1]
         n = replay.n,
         ms = replay.ms,
         u = SW / replay.q,
@@ -454,6 +520,9 @@ global RECORDING_Reader = function(replay) {
         x = 0, y = 0, flags = 0,
 
         reset = function() {
+            this.data = this.replay.data;
+            this.len = this.data.Length();
+            this.part = 0;
             this.pos = 0;
             this.index = -1;          // the sample in qx, qy, qf
             this.qx = this.replay.x;
@@ -489,10 +558,28 @@ global RECORDING_Reader = function(replay) {
             return a * 4096 + b * 64 + c - RECORDING_BIG_OFFSET;
         },
 
+        // Goes on to the next part, if there is one
+        nextPart = function() {
+            if (!?this.replay.more || !?this.replay.more[this.part] || typeName(this.replay.more[this.part]) != "string") {
+                return false;
+            }
+            this.data = this.replay.more[this.part];
+            this.len = this.data.Length();
+            this.part += 1;
+            this.pos = 0;
+            return true;
+        },
+
         // Reads up to the next sample (and the flags and events before it); false at the end or where the data is
         // broken
         next = function() {
-            while (!this.ended && this.pos < this.len) {
+            while (!this.ended) {
+                if (this.pos >= this.len) {
+                    if (this.nextPart()) {
+                        continue;
+                    }
+                    break;
+                }
                 local c = this.at(this.pos);
                 if (!?c) {
                     break;
@@ -771,15 +858,19 @@ if (!?RECORDING) {
         lastRun = null,         // the run you last finished (a replay; .pb, .savedID), till the next
         blockers = {},          // who doesn't want runs recorded now (RECORDING_SetBlocked), by name
         nblockers = 0,
+        confirmMs = 0,          // the delete button waits for a second press till then
 
         status = function(text) {
-            MODCORE_SetStatus("recording", text);
+            MODCORE_SetStatus("recordings", text);
         },
         log = function(text) {
-            MODCORE_Log("recording", text);
+            MODCORE_Log("recordings", text);
         },
 
         update = function(msElapsed) {
+            if (this.confirmMs > 0) {
+                this.confirmMs -= msElapsed;
+            }
             this.ensureIndex();
             this.updateSaving(msElapsed);
             this.updateRecording(msElapsed);
@@ -897,6 +988,7 @@ if (!?RECORDING) {
                 date = replay.date,
                 player = replay.player,
                 where = replay.where,
+                size = RECORDING_DataSize(replay),
             };
             if (?replay.unfinished && replay.unfinished) {
                 entry.unfinished = true;
@@ -970,6 +1062,49 @@ if (!?RECORDING) {
                 }
             }
             this.lastRun = replay;
+        },
+
+        // Saves a run you finished, as the "Automatically save" setting says
+        autoSave = function(replay) {
+            local mode = MODSETTINGS_Get("recordings", "autosave");
+            if (mode == "All completed runs" || mode == "All runs" || (mode == "Personal bests" && replay.pb)) {
+                this.saveRun(replay);
+            }
+        },
+
+        // What the saved runs add up to: { runs, levels, bytes }
+        stats = function() {
+            local runs = 0;
+            local bytes = 0;
+            local keys = {};
+            local levels = 0;
+            if (?this.index) {
+                foreach (k and e in this.index.replays) {
+                    runs += 1;
+                    bytes += e.size;
+                    if (!?keys[e.key]) {
+                        keys[e.key] = true;
+                        levels += 1;
+                    }
+                }
+            }
+            return { runs = runs, levels = levels, bytes = bytes };
+        },
+
+        deleteAll = function() {
+            if (!this.ensureIndex()) {
+                return 0;
+            }
+            local ids = {};
+            local n = 0;
+            foreach (k and e in this.index.replays) {
+                ids[n] = e.id;
+                n += 1;
+            }
+            for (i = 0; i < n; i += 1) {
+                this.deleteRun(ids[i]);
+            }
+            return n;
         },
 
         // Whether the run you last finished was your best, and isn't saved
@@ -1116,7 +1251,7 @@ if (!?RECORDING) {
                 level = level,
                 where = where,
                 mode = proc.mode,
-                encoder = RECORDING_Encoder(),
+                encoder = RECORDING_NewEncoder(),
                 cheated = false,      // the game's DONTPOSTBECAUSEYOUCHEATED was set at some point
                 // where the music was as the run started, to start a replay's the same way
                 // (things such as cannons go by all of the level's step counters, not only the sequencer's, which
@@ -1183,7 +1318,9 @@ if (!?RECORDING) {
         updateRecording = function(msElapsed) {
             local proc = GameSystem.getProcess("Platformer_Main");
             if (!?proc || !?proc.mode || !(proc.mode == "play" || proc.mode == "playOnline") || !?proc.player
-                    || !?proc.player.state || proc.isLoadingLevel() || this.nblockers > 0) {
+                    || !?proc.player.state || proc.isLoadingLevel() || this.nblockers > 0
+                    || !MODSETTINGS_Get("recordings", "record")) {
+                this.abandon();
                 this.proc = null;
                 this.rec = null;
                 return;
@@ -1191,6 +1328,7 @@ if (!?RECORDING) {
             local t = GameSystem.getMSSincePlayStart();
             if (proc != this.proc) {
                 // a level was loaded: the timer was just started, unless this mod came in mid-run
+                this.abandon();
                 this.proc = proc;
                 this.rec = null;
                 if (t < 1000) {
@@ -1198,6 +1336,7 @@ if (!?RECORDING) {
                 }
             } else if (t < this.lastT) {
                 // the timer started again: spawning, or restarting the level
+                this.abandon();
                 this.begin(proc, t);
             }
             this.lastT = t;
@@ -1205,6 +1344,13 @@ if (!?RECORDING) {
             local rec = this.rec;
             if (!?rec || rec.encoder.finished) {
                 return;
+            }
+            if (!?rec.totalNotes) {
+                rec.totalNotes = proc.getNumNotePlants();
+            }
+            local lvlStats = GameSystem.getProcess("Platformer_StatsProcess");
+            if (?lvlStats && ?lvlStats.Level && ?lvlStats.Level.deaths) {
+                rec.deaths = lvlStats.Level.deaths;
             }
             global DONTPOSTBECAUSEYOUCHEATED;
             if (?DONTPOSTBECAUSEYOUCHEATED && DONTPOSTBECAUSEYOUCHEATED) {
@@ -1352,8 +1498,66 @@ if (!?RECORDING) {
             }
 
             if (won) {
-                this.finish(proc, rec, t);
+                if (rec.encoder.n < 2) {
+                    // a recording that began once you'd already won (the timer starts again on the win screen): not a run
+                    rec.encoder.finished = true;
+                    rec.encoder.chunks = null;
+                } else {
+                    // the game's own time (what its win screen shows) is only set a little into the win animation, so wait
+                    // for it (but not for long: then the play timer's time is used)
+                    if (!?rec.wonT) {
+                        rec.wonT = t;
+                    }
+                    local st = GameSystem.getProcess("Platformer_StatsProcess");
+                    local ready = ?st && ?st.Level && st.Level.completed && ?st.Level.elapsedTime;
+                    if (ready || t - rec.wonT > RECORDING_WIN_WAIT_MS) {
+                        this.finish(proc, rec, t);
+                    }
+                }
             }
+        },
+
+        // A run that is dropped without a win (you left the level, or restarted it): saved when "Automatically save" is All
+        // runs, as the level's unfinished run. Only what the recording has kept is used, as the level may be gone by now.
+        abandon = function() {
+            local rec = this.rec;
+            if (!?rec || rec.encoder.finished || rec.encoder.tooLong || rec.encoder.n < 20 || this.nblockers > 0
+                    || MODSETTINGS_Get("recordings", "autosave") != "All runs") {
+                return;
+            }
+            local notes = 0;
+            foreach (i and got in rec.got) {
+                if (?got && got) {
+                    notes += 1;
+                }
+            }
+            local total = notes;
+            if (?rec.totalNotes) {
+                total = rec.totalNotes;
+            }
+            local deaths = 0;
+            if (?rec.deaths) {
+                deaths = rec.deaths;
+            }
+            local replay = rec.encoder.snapshot({
+                key = rec.key,
+                level = rec.level,
+                mode = rec.mode,
+                time = MATH_INT(this.lastT),
+                notes = notes,
+                totalNotes = total,
+                deaths = deaths,
+                player = RECORDING_GetPlayerName(),
+                platform = RECORDING_GetPlatform(),
+                where = rec.where,
+                music = rec.music,
+                inputs = 1,
+                unfinished = true,
+            });
+            if (rec.cheated) {
+                replay.cheated = true;
+            }
+            this.keepUnfinished(replay);
         },
 
         // The run so far as a replay (marked unfinished), or null when there's none, or it's only just begun; the
@@ -1396,7 +1600,7 @@ if (!?RECORDING) {
             if (rec.encoder.tooLong) {
                 rec.encoder.finished = true;
                 rec.encoder.chunks = null;
-                this.log("not keeping a run of " + rec.level + ": longer than " + RECORDING_FormatTime(RECORDING_MAX_MS));
+                this.log("not keeping a run of " + rec.level + ": longer than " + RECORDING_FormatTime(rec.encoder.maxMs));
                 return;
             }
             local time = t;
@@ -1426,9 +1630,10 @@ if (!?RECORDING) {
                 replay.cheated = true; // played with a cheat: it's kept, but a replay can say so
             }
             this.log("recorded " + rec.level + " in " + RECORDING_FormatTime(replay.time) + " (" + replay.notes + " notes, "
-                + replay.n + " samples, " + replay.data.Length() + " bytes)");
+                + replay.n + " samples, " + RECORDING_DataSize(replay) + " bytes)");
 
             this.onRun(replay);
+            this.autoSave(replay);
             for (i = 0; i < this.nlisteners; i += 1) {
                 this.listeners[i](replay);
             }
@@ -1570,3 +1775,62 @@ global RECORDING_AddRunListener = function(fn) {
     RECORDING.listeners[RECORDING.nlisteners] = fn;
     RECORDING.nlisteners += 1;
 };
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Settings (Mods, then Mod settings)
+
+global RECORDING_FormatSize = function(bytes) {
+    if (bytes < 1024) {
+        return "" + bytes + " B";
+    }
+    if (bytes < 1024 * 1024) {
+        return "" + (bytes / 1024) + " KB";
+    }
+    local tenths = bytes * 10 / (1024 * 1024);
+    return "" + (tenths / 10) + "." + (tenths % 10) + " MB";
+};
+
+MODSETTINGS_Register("recordings", {
+    { id = "record", name = "Record runs", type = "toggle", defaultValue = true,
+      description = "Records each run of a level you play. Off, no new runs are recorded." },
+    { id = "samplesPerSecond", name = "Samples per second", type = "number", defaultValue = 20, min = 10, max = 50, step = 5,
+      description = "How often your position is recorded. More is smoother but takes more space (20 is about 2.4 KB a minute). Under 16, the timing of notes and deaths is less exact." },
+    { id = "maxMinutes", name = "Longest run (minutes)", type = "number", defaultValue = 200, min = 1, max = 200, step = 1,
+      description = "A run longer than this stops being recorded." },
+    { id = "autosave", name = "Automatically save", type = "choice",
+      options = { "Personal bests", "All completed runs", "All runs", "No runs" }, defaultValue = "Personal bests",
+      description = "Which runs are saved without asking. All runs also saves the ones you leave or restart. Other mods can still save runs." },
+    { id = "stats", name = "Saved runs", type = "info",
+      text = function() {
+          global RECORDING;
+          if (!?RECORDING.index) {
+              return "Not read yet";
+          }
+          local s = RECORDING.stats();
+          local runs = "runs";
+          if (s.runs == 1) { runs = "run"; }
+          local levels = "levels";
+          if (s.levels == 1) { levels = "level"; }
+          return "" + s.runs + " " + runs + " on " + s.levels + " " + levels + ", " + RECORDING_FormatSize(s.bytes);
+      },
+      description = "How many runs are saved, on how many levels, and the space they take in the savedata." },
+    { id = "deleteAll", name = "Remove all saved runs", type = "button",
+      text = function() {
+          global RECORDING;
+          if (RECORDING.confirmMs > 0) {
+              return "Press again to confirm";
+          }
+          return "";
+      },
+      onPress = function() {
+          global RECORDING;
+          if (RECORDING.confirmMs > 0) {
+              RECORDING.confirmMs = 0;
+              local n = RECORDING.deleteAll();
+              RECORDING.log("removed all saved runs (" + n + ")");
+          } else {
+              RECORDING.confirmMs = 4000;
+          }
+      },
+      description = "Deletes every saved run, from every level. Your best times are kept." },
+}, "Recording");

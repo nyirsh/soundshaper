@@ -3,12 +3,12 @@
   "id": "mods-list",
   "version": 5,
   "author": "turecross321",
-  "description": "Lists all installed mods in the settings menu.",
+  "description": "Adds Mods to the settings menu: the list of installed mods, and the settings that other mods offer.",
   "category": "qol",
   "platforms": ["ps3", "psvita", "ps4", "rpcs3", "openegg"],
   "entities": [],
   "dependencies": ["mod-core"],
   "screenshots": ["screenshots/1.png", "screenshots/2.png"],
-  "changelog": "Added screenshots",
+  "changelog": "Mods is now one menu with a button for each installed mod, grouped by category. A mod's page shows its details, status and the settings it registers with mod-core. Added screenshots.",
   "repositoryUrl": "https://gitlab.com/soundshaper/soundshaper"
 }

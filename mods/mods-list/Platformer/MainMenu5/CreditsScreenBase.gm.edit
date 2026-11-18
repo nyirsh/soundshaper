@@ -6,9 +6,7 @@ proc.configure({popup});
 
 button = this.addSettingsButton(_("Mods"));
 button.onButtonRelease = function() {
-    local popup = MakeModsPopupTable();
-    local proc = GameSystem.runProcess("Platformer_PopupProcess");
-    proc.configure({popup});
+    MODSLIST_ShowMenu();
 };
 
 this.addButtonInput(this.settingsButtonList);

@@ -2,8 +2,6 @@
 
 Only a smoke test, in headless OpenEgg (no screen or player): it shows that the scripts load without syntax errors and that the main flows run. What looks right on screen, how a car drives and how it feels are tested on a Vita, with its log (`nc -kl 9999`).
 
-The mod's `mod.json` lists `tests` in `exclude`, so what's here doesn't go into the game.
-
 ## What's here
 
 - `test-mod/Main.gm`: a mod of its own (`GTEST`). It plays Hills n' Spills for five seconds, wins, saves the run, goes to the menu, watches it from the replay list, pauses and plays it, goes back to the win screen, and visits the settings and campaign screens. It prints `GTEST: ...` lines.

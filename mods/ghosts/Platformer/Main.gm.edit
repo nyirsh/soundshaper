@@ -1,0 +1,26 @@
+# ghost: the "Comparing to" choice on the loading screen (shown while the level loads, and changed with left and right when it waits for Accept),
+# and the ghosts drawn over the level (in the screen's overlays, under the fades and the replay's panel)
+
+@@ after any-indent
+drawList.print(-hw,hw,y+yinc+padding,0,str,yinc,TEXTALIGN_CENTER);
+@@ insert
+GHOST_DrawLoadScreen(drawList,this,false); // ghost (while it loads: shown, not to be changed)
+@@ end
+
+@@ after any-indent
+drawList.print(0,y-size,0,_("Press {ACCEPT} To Continue"),size,TEXTALIGN_CENTER);
+@@ insert
+GHOST_DrawLoadScreen(drawList,this,true); // ghost
+@@ end
+
+@@ before any-indent
+if (kc==JOYSTICK0_ACCEPT) {
+@@ insert
+GHOST_OnKeyRelease(this,kc); // ghost
+@@ end
+
+@@ before any-indent
+if (!this.savePulse.isDone()){//||this.player.isDead()) {
+@@ insert
+GHOST_Draw(drawList); // ghost
+@@ end
