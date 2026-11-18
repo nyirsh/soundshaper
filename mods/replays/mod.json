@@ -1,0 +1,12 @@
+{
+  "name": "Replays",
+  "id": "replays",
+  "version": 1,
+  "author": "turecross321",
+  "description": "Save replays of your runs and watch them, played by the real player: from the win screen's replay button, Replays in the pause menu, the community and campaign level screens, and the settings menu (all of them). Changes the pause menu, win screen, community level popup, campaign screen and settings menu.",
+  "category": "qol",
+  "platforms": ["ps3", "psvita", "ps4", "rpcs3", "openegg"],
+  "entities": [],
+  "dependencies": ["mod-core", "recording"],
+  "repositoryUrl": "https://gitlab.com/soundshaper/soundshaper"
+}

@@ -1,0 +1,7 @@
+# replays: Replays in the settings menu, before Credits: all of your saved replays
+
+@@ before any-indent
+button = this.addSettingsButton(_("Credits"));
+@@ insert
+REPLAYS_AddSettingsButton(this); // replays
+@@ end

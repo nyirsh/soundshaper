@@ -1,0 +1,9 @@
+# replays: a replay button next to the leaderboard's (the run you just finished: watch it, save it, or see the
+# level's saved replays), added once the win screen's buttons are set up. OK and Retry ask first on a new best whose
+# replay isn't saved.
+
+@@ after any-indent
+this.setupButtonsAfterInit();
+@@ insert
+REPLAYS_SetupWinScreen(this); // replays
+@@ end

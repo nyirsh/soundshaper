@@ -1,0 +1,37 @@
+# replays: Replay in the pause menu, between Retry and Exit, when there is a best run of the level saved. It is
+# added once the menu's buttons are set up, and the lines between the buttons are drawn for 4 of them.
+
+@@ after any-indent
+this.setupButtonsAfterInit();
+@@ insert
+REPLAYS_SetupPauseMenu(this); // replays
+@@ end
+
+@@ find any-indent
+drawList.translate(this.width / 3.0, this.parent.BUTTON_HEIGHT / 2.0);
+@@ replace
+local replaysColumns = REPLAYS_PauseColumns(this.parent); // replays: 3, or 4 with Replay
+drawList.translate(this.width / replaysColumns, this.parent.BUTTON_HEIGHT / 2.0);
+@@ end
+
+@@ find any-indent
+drawList.translate(this.width / 3.0, 0);
+drawList.drawTextureByHandle(
+    -this.parent.SHADOW_VERT_WIDTH / 2.0, -this.parent.BUTTON_HEIGHT / 2.0,
+    this.parent.SHADOW_VERT_WIDTH / 2.0, -this.parent.BUTTON_HEIGHT / 2.0,
+    this.parent.SHADOW_VERT_WIDTH / 2.0, this.parent.BUTTON_HEIGHT / 2.0,
+    -this.parent.SHADOW_VERT_WIDTH / 2.0, this.parent.BUTTON_HEIGHT / 2.0,
+    this._buttonShadowTexture
+);
+@@ replace
+for (replaysColumn = 2; replaysColumn < replaysColumns; replaysColumn += 1) {
+    drawList.translate(this.width / replaysColumns, 0);
+    drawList.drawTextureByHandle(
+        -this.parent.SHADOW_VERT_WIDTH / 2.0, -this.parent.BUTTON_HEIGHT / 2.0,
+        this.parent.SHADOW_VERT_WIDTH / 2.0, -this.parent.BUTTON_HEIGHT / 2.0,
+        this.parent.SHADOW_VERT_WIDTH / 2.0, this.parent.BUTTON_HEIGHT / 2.0,
+        -this.parent.SHADOW_VERT_WIDTH / 2.0, this.parent.BUTTON_HEIGHT / 2.0,
+        this._buttonShadowTexture
+    );
+}
+@@ end

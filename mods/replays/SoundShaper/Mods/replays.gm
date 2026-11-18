@@ -1,0 +1,1784 @@
+// SoundShaper offline recording (the replays mod): keeps the replays you save of your runs in the savedata, from the
+// runs the recording mod records, and plays them back with the real player. The menus for them (the win screen's replay
+// button, the pause menu's Replays, the lists, the level popups' Replays and the settings menu's) are in
+// SoundShaper/Replays/UI.gm. See this mod's README.md.
+//
+// Loaded by mod-core (SoundShaper/Mods/<id>.gm), once the game is set up, after the recording mod's script.
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The savedata: each saved replay is a file of its own (ghost_<id>.json.z), and an index (ghosts_index.json.z) lists
+// them, with what lists show of each (so they show without reading every file), and your best run of each level (for
+// "new best"), saved or not.
+
+global REPLAYS_INDEX_FILE = "ghosts_index.json.z";
+
+global REPLAYS_ReplayFile = function(id) {
+    return "ghost_" + id + ".json.z";
+};
+
+// A date (SYSTEM_getUNIXTimestamp(), which is text) as a number of seconds, or 0
+global REPLAYS_DateNumber = function(ts) {
+    if (!?ts) {
+        return 0;
+    }
+    if (typeName(ts) == "string") {
+        return ts.Int();
+    }
+    return MATH_INT(ts);
+};
+
+// "17 Nov 2026" (the date in UTC: the game has no time zone)
+global REPLAYS_FormatDate = function(ts) {
+    ts = REPLAYS_DateNumber(ts);
+    if (ts <= 0) {
+        return "?";
+    }
+    local days = ts / 86400;
+    local z = days + 719468;
+    local era = z / 146097;
+    local doe = z - era * 146097;
+    local yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    local y = yoe + era * 400;
+    local doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    local mp = (5 * doy + 2) / 153;
+    local d = doy - (153 * mp + 2) / 5 + 1;
+    local m = mp + 3;
+    if (mp >= 10) {
+        m = mp - 9;
+    }
+    if (m <= 2) {
+        y += 1;
+    }
+    local months = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
+    return "" + d + " " + months[m - 1] + " " + y;
+};
+
+global REPLAYS;
+if (!?REPLAYS) {
+    REPLAYS = {
+        ID = "replays",
+        SAVE_AFTER_WIN_MS = 4000, // what a win changes is saved after this, if the game hasn't saved by then (as
+                                  // the win screen saves, and two saves can't be made at once)
+        SAVE_AFTER_MS = 500,      // and what you save or delete, after this
+        MIN_FREE_KB = 256,        // savedata space left, below which no replay is saved
+        MUSIC_DRIFT_STEPS = 2,    // a replay's music is put back in step when it is this far off
+
+        index = null,           // { v, nextID, replays = { "r<id>" = entry }, bests = { key = { time, notes } } }
+        indexDirty = false,
+        pendingFiles = {},      // "r<id>" -> { file, replay }: replays to save
+        pendingDeletes = {},    // files to delete
+        npendingDeletes = 0,
+        pendingMs = 0,
+        saveAfterMs = null,     // when what's pending is saved on its own (null: nothing is)
+        saving = null,          // what the save being made has of ours
+        lastRun = null,         // the run you last finished (a replay; .pb, .savedID), till the next
+        pendingWatch = null,    // a replay to play once its level has loaded: { replay, key, context, ms }
+        replay = null,          // the replay being played (see watch)
+        fps = RECORDING_FpsMeter(), // this frame rate, measured all the time
+        feeding = false,        // a press of the run's is being given to what has the player
+        HELD_MS = 500,          // something that has the player when the run's had been let go lets go after this
+        MOVING = 0.0005,        // a body moves when it's faster than this many cells a ms
+        overlay = null,         // the overlay's shapes, made the first time it's drawn
+        uiHidden = false,
+        uiShown = 1.0,          // how much of it is shown, going to 0 when it's hidden and back to 1
+        pendingWin = null,      // the win screen to show again once the camera's still (see showWinScreen)       // the panel hidden (X shows it again)
+
+        status = function(text) {
+            MODCORE_SetStatus(this.ID, text);
+        },
+        log = function(text) {
+            MODCORE_Log(this.ID, text);
+        },
+
+        update = function(msElapsed) {
+            this.fps.add(msElapsed);
+            this.ensureIndex();
+            this.updateSaving(msElapsed);
+            this.updatePendingWatch(msElapsed);
+            this.updatePendingWin(msElapsed);
+            this.updateReplay();
+            this.updateReplayControls();
+            return false;
+        },
+
+        // Reads the index the first time it can (not while the game saves); true once it's there
+        ensureIndex = function() {
+            if (?this.index) {
+                return true;
+            }
+            global SAVE_DATA;
+            if (!?SAVE_DATA || GAMEUPDATEDATA.isSaveBusy()) {
+                return false;
+            }
+            local index = GameMonkeyScript.loadTableFromCompressedJsonFile(REPLAYS_INDEX_FILE, FILEHELPER_AREA_SAVEDATA);
+            if (!?index || typeName(index) != "table" || !?index.v || typeName(index.replays) != "table") {
+                index = { v = 1, nextID = 1, replays = {}, bests = {} };
+            }
+            if (typeName(index.bests) != "table") {
+                index.bests = {};
+            }
+            if (!?index.nextID || index.nextID < 1) {
+                index.nextID = 1;
+            }
+            this.index = index;
+            this.log("index read: " + this.countReplays(null) + " saved replay(s)");
+            return true;
+        },
+
+        countReplays = function(key) {
+            local n = 0;
+            if (?this.index) {
+                foreach (k and e in this.index.replays) {
+                    if (!?key || e.key == key) {
+                        n += 1;
+                    }
+                }
+            }
+            return n;
+        },
+
+        // The saved replays (index entries), of that level (or all of them, for null), newest first, from 0
+        listReplays = function(key) {
+            local list = {};
+            local n = 0;
+            if (!this.ensureIndex()) {
+                return list;
+            }
+            foreach (k and e in this.index.replays) {
+                if (!?key || e.key == key) {
+                    // newest first
+                    local i = n;
+                    while (i > 0 && REPLAYS_DateNumber(list[i - 1].date) < REPLAYS_DateNumber(e.date)) {
+                        list[i] = list[i - 1];
+                        i -= 1;
+                    }
+                    list[i] = e;
+                    n += 1;
+                }
+            }
+            return list;
+        },
+
+        // A saved replay (a replay, with .savedID), or null. Reads its file, so not while the game saves.
+        loadReplay = function(entry) {
+            local pending = this.pendingFiles["r" + entry.id];
+            if (?pending) {
+                return pending.replay;
+            }
+            if (GAMEUPDATEDATA.isSaveBusy()) {
+                return null;
+            }
+            local replay = GameMonkeyScript.loadTableFromCompressedJsonFile(entry.file, FILEHELPER_AREA_SAVEDATA);
+            if (!?replay || typeName(replay) != "table" || !?RECORDING_Reader(replay)) {
+                this.log("couldn't read " + entry.file);
+                return null;
+            }
+            replay.savedID = entry.id;
+            return replay;
+        },
+
+        // The best run of that level you've finished ({ time, notes }), or null
+        getBest = function(key) {
+            if (!?this.index || !?key) {
+                return null;
+            }
+            return this.index.bests[key];
+        },
+
+        // Saves a replay (not again if it is). Returns its entry, or null when it can't be (no room).
+        saveReplay = function(replay) {
+            if (!this.ensureIndex()) {
+                return null;
+            }
+            if (?replay.savedID && ?this.index.replays["r" + replay.savedID]) {
+                return this.index.replays["r" + replay.savedID];
+            }
+            local freeKB = SAVEDATA_getSystemFreeSpaceQuota();
+            if (freeKB < this.MIN_FREE_KB) {
+                this.status("Can't save replays: the savedata has only " + freeKB + " KB left");
+                return null;
+            }
+            local id = this.index.nextID;
+            this.index.nextID = id + 1;
+            local entry = {
+                id = id,
+                file = REPLAYS_ReplayFile(id),
+                key = replay.key,
+                level = replay.level,
+                time = replay.time,
+                notes = replay.notes,
+                totalNotes = replay.totalNotes,
+                deaths = replay.deaths,
+                date = replay.date,
+                player = replay.player,
+                where = replay.where,
+            };
+            this.index.replays["r" + id] = entry;
+            replay.savedID = id;
+            this.pendingFiles["r" + id] = { file = entry.file, replay = replay };
+            this.indexDirty = true;
+            this.requestSave(this.SAVE_AFTER_MS);
+            this.log("saving the replay of " + replay.level + " (" + RECORDING_FormatTime(replay.time) + ") as " + entry.file);
+            return entry;
+        },
+
+        deleteReplay = function(id) {
+            if (!this.ensureIndex()) {
+                return false;
+            }
+            local entry = this.index.replays["r" + id];
+            if (!?entry) {
+                return false;
+            }
+            this.index.replays["r" + id] = null;
+            if (?this.pendingFiles["r" + id]) {
+                this.pendingFiles["r" + id] = null; // never saved
+            } else {
+                this.pendingDeletes[this.npendingDeletes] = entry.file;
+                this.npendingDeletes += 1;
+            }
+            this.indexDirty = true;
+            this.requestSave(this.SAVE_AFTER_MS);
+            // what holds it isn't saved any more
+            if (?this.lastRun && ?this.lastRun.savedID && this.lastRun.savedID == id) {
+                this.lastRun.savedID = null;
+            }
+            if (?this.replay && ?this.replay.replay.savedID && this.replay.replay.savedID == id) {
+                this.replay.replay.savedID = null;
+            }
+            this.log("deleting the replay of " + entry.level + " (" + entry.file + ")");
+            return true;
+        },
+
+        // A run you finished (from recording): the last run, and whether it's your best of the level
+        onRun = function(replay) {
+            replay.pb = false;
+            if (this.ensureIndex()) {
+                local best = this.index.bests[replay.key];
+                replay.prevBest = best;
+                if (RECORDING_IsBetter(replay, best)) {
+                    replay.pb = true;
+                    this.index.bests[replay.key] = { time = replay.time, notes = replay.notes };
+                    this.indexDirty = true;
+                    this.requestSave(this.SAVE_AFTER_WIN_MS);
+                }
+            }
+            this.lastRun = replay;
+        },
+
+        // Whether the run you last finished was your best, and isn't saved
+        isUnsavedBest = function() {
+            local run = this.lastRun;
+            return ?run && run.pb && !?run.savedID;
+        },
+
+        requestSave = function(ms) {
+            this.pendingMs = 0;
+            if (!?this.saveAfterMs || ms < this.saveAfterMs) {
+                this.saveAfterMs = ms;
+            }
+        },
+
+        hasPending = function() {
+            if (this.indexDirty || this.npendingDeletes > 0) {
+                return true;
+            }
+            foreach (k and v in this.pendingFiles) {
+                return true;
+            }
+            return false;
+        },
+
+        // Adds the save requests for what's pending, when the save system is free (as a save is about to start).
+        // Returns how many.
+        flush = function() {
+            if (!this.hasPending()) {
+                return 0;
+            }
+            local n = 0;
+            local saving = { files = 0, deletes = 0 };
+            foreach (k and p in this.pendingFiles) {
+                GameMonkeyScript.saveTableToCompressedJsonSaveRequest(p.file, p.replay);
+                saving.files += 1;
+                n += 1;
+            }
+            for (i = 0; i < this.npendingDeletes; i += 1) {
+                SAVEDATA_reqDelete(this.pendingDeletes[i]);
+                saving.deletes += 1;
+                n += 1;
+            }
+            if (this.indexDirty && ?this.index) {
+                GameMonkeyScript.saveTableToCompressedJsonSaveRequest(REPLAYS_INDEX_FILE, this.index);
+                n += 1;
+            }
+            this.pendingFiles = {};
+            this.pendingDeletes = {};
+            this.npendingDeletes = 0;
+            this.indexDirty = false;
+            this.saveAfterMs = null;
+            this.pendingMs = 0;
+            this.saving = saving;
+            return n;
+        },
+
+        // A save's callback that says how saving went, then calls the game's (if any)
+        wrapCallback = function(callbackTable) {
+            return {
+                inner = callbackTable,
+                execute = function(success) {
+                    global REPLAYS;
+                    REPLAYS.saved(success);
+                    if (?this.inner) {
+                        this.inner.execute(success);
+                    }
+                },
+            };
+        },
+
+        saved = function(success) {
+            local s = this.saving;
+            this.saving = null;
+            if (!?s) {
+                return;
+            }
+            if (success) {
+                if (s.files > 0 || s.deletes > 0) {
+                    this.status("Saved: " + this.countReplays(null) + " replay(s)");
+                }
+            } else {
+                this.status("Couldn't save the replays");
+                this.index = null; // read it again: it's what's in the savedata
+            }
+        },
+
+        // What's pending, should the game not save soon (it saves after campaign levels and downloaded ones, and
+        // other things), is saved on its own
+        updateSaving = function(msElapsed) {
+            if (!?this.saveAfterMs || GAMEUPDATEDATA.isSaveBusy()) {
+                return;
+            }
+            this.pendingMs += msElapsed;
+            if (this.pendingMs < this.saveAfterMs) {
+                return;
+            }
+            if (this.flush() > 0) {
+                GAMEUPDATEDATA.replaysStartSave(this.wrapCallback(null), true);
+            }
+        },
+
+        // -------------------------------------------------------------------------------------------------------------
+        // Full replays: the level is restarted, and the real player plays it again with what you pressed in the run
+        // (the direction, jump and stick), your own controls off. So the level goes by it as it did by you: what
+        // follows the player, what it stands on, pipes, bounce pads, doors, buttons, checkpoints. The level doesn't
+        // play the same way twice (much of it is random, and the physics goes by each frame's time), so the player is
+        // kept on the run's path: nudged back when it drifts, put back when it's far off. It can't be killed but when
+        // the run died; then it's killed as the game kills you, and respawns as you do. It gets and loses notes as the
+        // run did. The music is put where it was as the run started, and kept in step with it.
+        //
+        // A run recorded before inputs were (no "inputs" in it) is played by moving the player along its path instead.
+
+        CORRECT_FROM_SW = 0.15, // the player is nudged back to the run's path when it's this far from it
+        CORRECT_MS = 150,       // ...by about this much a frame: what's left after this long is a third
+        SNAP_SW = 1.5,          // and put back on it when it's this far
+        MAX_SNAP_LOGS = 20,
+
+        // Plays that replay in the level being played, from the start. Returns false when it can't. context (or
+        // null): { fromMenu } (it was opened from outside the level: going back leaves the level).
+        watch = function(replay, context) {
+            local proc = GameSystem.getProcess("Platformer_Main");
+            local reader = RECORDING_Reader(replay);
+            if (!?proc || !?proc.player || !?reader || !(proc.mode == "play" || proc.mode == "playOnline")) {
+                return false;
+            }
+            if (?this.replay) {
+                this.stopReplay("watching again");
+            }
+            if (!?context) {
+                context = {};
+            }
+            // restart the level, as the pause menu's Retry does, with nothing shot out (as the run started). Not a level
+            // that has just loaded for it (context.fresh): that's as it starts, and restarting it again so soon is too
+            // much for the Vita (it ran out of a buffer, and crashed).
+            if (!?context.fresh || !context.fresh) {
+                proc.userResetLevel();
+                local stats = GameSystem.getProcess("Platformer_StatsProcess");
+                if (?stats) {
+                    stats.clearLevelStats();
+                }
+            }
+            if (?proc.destroyBullets) {
+                proc.destroyBullets();
+            }
+            RECORDING_SetBlocked(this.ID, true); // not recorded as a run of yours
+            proc.setGlobalVolume(1);
+
+            local player = proc.player;
+            local r = {
+                replay = replay,
+                context = context,
+                noteTimes = this.noteTimes(replay), // when the run got each note, for the timeline
+                reader = reader,
+                proc = proc,
+                player = player,
+                inputs = ?replay.inputs && replay.inputs != 0,
+                input = RECORDING_UnpackInput(0),
+                stick = null,        // where the run's player was on what it was stuck to, or null
+                runFps = null,       // the run's frame rate at this point, if it was recorded
+                fpsTop = null,       // the highest it was, so far
+                aligned = false,     // the music lined up with the run's first step
+                lastF = null,        // the level's step count last frame
+                heldMs = 0,          // how long something has had the player that didn't have the run's
+                stickKC = null,
+                relative = 0,        // frames left to ride what moves, not kept on the path
+                lastT = GameSystem.getMSSincePlayStart(),
+                tOffset = 0,         // the replay's time minus the run's (see updateReplay)
+                started = false,     // (moving along the path) past the spawn
+                musicSet = false,
+                paused = false,      // X: the replay is stopped
+                finished = false,
+                killed = false,      // (inputs) the run's death was given
+                px = 0, py = 0, pt = 0,
+                snaps = 0,
+                maxError = 0.0,
+                wasInvincible = player.invincible,
+            };
+            this.replay = r;
+            this.uiHidden = false;
+            if (r.inputs) {
+                this.takeControls(r);
+            } else if (!?player.replaysStateID) {
+                player.replaysStateID = player.state.createState(REPLAYS_ReplayState());
+            }
+            global DONTPOSTBECAUSEYOUCHEATED;
+            DONTPOSTBECAUSEYOUCHEATED = true; // nothing posted or saved, should it reach the win screen
+            local how = "with its inputs";
+            if (!r.inputs) {
+                how = "along its path (it has no inputs)";
+            }
+            this.log("playing the replay of " + replay.level + " (" + RECORDING_FormatTime(replay.time) + "), " + how);
+            return true;
+        },
+
+        // When the run got its notes (play times, from 0), for the timeline (at most 256)
+        noteTimes = function(replay) {
+            local times = {};
+            local n = 0;
+            local reader = RECORDING_Reader(replay);
+            if (!?reader) {
+                return times;
+            }
+            while (reader.next() && n < 256) {
+                local events = reader.takeEvents(reader.index * reader.ms + 1000000);
+                if (?events) {
+                    foreach (i and e in events) {
+                        if (e.type == RECORDING_EVENT_NOTE_GOT && n < 256) {
+                            times[n] = e.t;
+                            n += 1;
+                        }
+                    }
+                }
+            }
+            local rest = reader.takeEvents(1000000000);
+            if (?rest) {
+                foreach (i and e in rest) {
+                    if (e.type == RECORDING_EVENT_NOTE_GOT && n < 256) {
+                        times[n] = e.t;
+                        n += 1;
+                    }
+                }
+            }
+            return times;
+        },
+
+        // A replay to play once its level has loaded (the menus load it): { replay, key, context }
+        watchOnLoad = function(replay, context) {
+            this.pendingWatch = { replay = replay, key = replay.key, context = context, ms = 0 };
+        },
+
+        updatePendingWatch = function(msElapsed) {
+            local w = this.pendingWatch;
+            if (!?w) {
+                return;
+            }
+            w.ms += msElapsed;
+            if (w.ms > 90000) {
+                this.pendingWatch = null; // the level never came
+                return;
+            }
+            local proc = GameSystem.getProcess("Platformer_Main");
+            if (!?proc || proc.isLoadingLevel() || proc.isLoadingOrWaiting() || !?proc.player || !?proc.player.state
+                    || RECORDING_GetCurrentKey() != w.key) {
+                return; // till it's loaded (and its loading screen let go)
+            }
+            this.pendingWatch = null;
+            local context = w.context;
+            context.fresh = true; // just loaded: no restart
+            this.watch(w.replay, context);
+        },
+
+        // While a replay plays: Circle goes back, Square saves it, Triangle deletes it, X pauses it (and plays it on),
+        // R (R1) plays it again from the start, L (L1) fades the panel out and in (not while a menu is up). The
+        // player doesn't get these: it gets the run's.
+        updateReplayControls = function() {
+            local keys = { JOYSTICK0_CIRCLE, JOYSTICK0_SQUARE, JOYSTICK0_TRIANGLE, JOYSTICK0_CROSS, JOYSTICK0_R1,
+                JOYSTICK0_L1 };
+            local down = {};
+            for (i = 0; i < 6; i += 1) {
+                down[i] = Input.isKeyPressed(keys[i]);
+            }
+            local before = this.keysBefore;
+            this.keysBefore = down;
+            local r = this.replay;
+            if (!?r || !?before || ?GameSystem.getProcess("Platformer_PopupProcess")
+                    || ?GameSystem.getProcess("Platformer_PauseProcess")) {
+                return;
+            }
+            if (down[0] && !before[0]) {
+                this.back();
+            } else if (down[1] && !before[1]) {
+                if (!?r.replay.savedID) {
+                    this.saveReplay(r.replay);
+                }
+            } else if (down[2] && !before[2]) {
+                if (?r.replay.savedID) {
+                    REPLAYS_ConfirmDelete(r.replay.savedID, r.replay.level, null);
+                }
+            } else if (down[3] && !before[3]) {
+                this.setPaused(!r.paused);
+            } else if (down[4] && !before[4]) {
+                this.restart();
+            } else if (down[5] && !before[5]) {
+                this.uiHidden = !this.uiHidden;
+            }
+        },
+
+        // Lets the level go on after the pause
+        endPause = function(r) {
+            if (?r.pauseProc) {
+                r.pauseProc.Process.terminate();
+                r.pauseProc = null;
+            }
+            SEQUENCER_UnpauseAllSequencers();
+        },
+
+        // Pauses the replay, or plays it on: the level stops (its things and its music), and the replay's time with it
+        setPaused = function(paused) {
+            local r = this.replay;
+            if (!?r || r.paused == paused) {
+                return;
+            }
+            if (paused) {
+                // a process that pauses the game, as the pause menu is (the level's physics stop, not just its things)
+                local proc = GameSystem.runProcess("SoundShaper_ReplaysPause");
+                if (!?proc) {
+                    this.log("couldn't pause: its process didn't start");
+                    return;
+                }
+                r.paused = true;
+                r.pauseProc = proc;
+                r.pausedRT = r.lastT - r.tOffset; // where the replay is
+                SEQUENCER_PauseAllSequencers();
+            } else {
+                r.paused = false;
+                r.rebase = true;
+                this.endPause(r);
+            }
+        },
+
+        // Plays the replay being played again, from the start (the level restarted), with the panel as it is
+        restart = function() {
+            local r = this.replay;
+            if (!?r) {
+                return;
+            }
+            local context = r.context;
+            context.fresh = false; // it's played: restart the level
+            local hidden = this.uiHidden;
+            if (!this.watch(r.replay, context)) {
+                this.back();
+                return;
+            }
+            this.uiHidden = hidden;
+        },
+
+        // Leaves the replay, back to where it was watched from: the menus; the win screen (of your last run); or the
+        // level (restarted, paused, so its pause menu is where you are)
+        back = function() {
+            local r = this.replay;
+            if (!?r) {
+                return;
+            }
+            local proc = r.proc;
+            local fromMenu = ?r.context.fromMenu && r.context.fromMenu;
+            local fromWin = ?r.context.fromWin && r.context.fromWin;
+            this.stopReplay("going back");
+            if (fromMenu) {
+                GameSystem.startNewProcessList("Platformer_MenuLauncher");
+            } else if (fromWin && ?proc && this.showWinScreen(proc)) {
+                return;
+            } else if (?proc) {
+                proc.userResetLevel();
+                local stats = GameSystem.getProcess("Platformer_StatsProcess");
+                if (?stats) {
+                    stats.clearLevelStats();
+                }
+                proc.setGlobalVolume(1);
+                if (!?GameSystem.getProcess("Platformer_PauseProcess")) {
+                    GameSystem.runProcess("Platformer_PauseProcess");
+                }
+            }
+        },
+
+        // Shows the win screen of your last run again, as it was (the level restarted, with the notes it got, its time
+        // and deaths), without saving or posting it again (it was when you won). False when it can't (that run isn't of
+        // this level).
+        showWinScreen = function(proc) {
+            local run = this.lastRun;
+            local stats = GameSystem.getProcess("Platformer_StatsProcess");
+            if (!?run || run.key != RECORDING_GetCurrentKey() || !?stats || !?proc.player
+                    || ?GameSystem.getProcess("Platformer_WinScreenProcess")) {
+                return false;
+            }
+            proc.userResetLevel();
+            stats.clearLevelStats();
+            local notes = proc.notePlants;
+            if (?notes && ?notes.size) {
+                foreach (i and index in this.notesGot(run)) {
+                    if (index < notes.size && ?notes[index] && !notes[index].isGot()) {
+                        notes[index].setGot(true);
+                    }
+                }
+            }
+            stats.Level.elapsedTime = run.time;
+            stats.Level.deaths = run.deaths;
+            stats.Level.completed = true;
+            if (run.notes >= proc.getNumNotePlants() && run.deaths == 0) {
+                stats.Level.completion = 4;
+            } else if (run.notes >= proc.getNumNotePlants()) {
+                stats.Level.completion = 3;
+            } else {
+                stats.Level.completion = 2;
+            }
+            global DONTPOSTBECAUSEYOUCHEATED;
+            DONTPOSTBECAUSEYOUCHEATED = true; // the win screen clears it
+            proc.player.win();
+            proc.winState.changeState(proc.WINSTATE_WINSCREEN_EMPTY_STATEID);
+            proc.setGlobalVolume(proc.winState.minGlobalVol);
+            // the win screen is put where the camera is when it opens: so once the camera's back at the start
+            this.pendingWin = { proc = proc, ms = 0, still = 0, x = Video.getCameraPosX(), y = Video.getCameraPosY() };
+            return true;
+        },
+
+        updatePendingWin = function(msElapsed) {
+            local w = this.pendingWin;
+            if (!?w) {
+                return;
+            }
+            w.ms += msElapsed;
+            local x = Video.getCameraPosX();
+            local y = Video.getCameraPosY();
+            if (x == w.x && y == w.y) {
+                w.still += 1;
+            } else {
+                w.still = 0;
+                w.x = x;
+                w.y = y;
+            }
+            if (w.still < 5 && w.ms < 2000) {
+                return;
+            }
+            this.pendingWin = null;
+            if (GameSystem.getProcess("Platformer_Main") != w.proc || ?GameSystem.getProcess("Platformer_WinScreenProcess")
+                    || ?this.replay) {
+                return;
+            }
+            GameSystem.runProcess("Platformer_WinScreenProcess");
+            this.log("back to the win screen of your last run");
+        },
+
+        // The notes (indices) a run had at its end
+        notesGot = function(replay) {
+            local got = {};
+            local reader = RECORDING_Reader(replay);
+            if (!?reader) {
+                return {};
+            }
+            while (reader.next()) {
+                local events = reader.takeEvents(reader.index * reader.ms + 1000000);
+                if (?events) {
+                    foreach (i and e in events) {
+                        this.addNoteEvent(got, e);
+                    }
+                }
+            }
+            local rest = reader.takeEvents(1000000000);
+            if (?rest) {
+                foreach (i and e in rest) {
+                    this.addNoteEvent(got, e);
+                }
+            }
+            local list = {};
+            local n = 0;
+            foreach (index and isGot in got) {
+                if (isGot) {
+                    list[n] = index;
+                    n += 1;
+                }
+            }
+            return list;
+        },
+
+        addNoteEvent = function(got, e) {
+            if (e.type == RECORDING_EVENT_NOTE_GOT) {
+                got[e.value] = true;
+            } else if (e.type == RECORDING_EVENT_NOTE_LOST) {
+                got[e.value] = false;
+            }
+        },
+
+        // The controls the player reads go by the run's, not yours: the buttons (ControllerConfig's isKeyPressed), the
+        // direction (the player's doDirUpdate) and the presses (its onKeyPress and onKeyRelease, which get the run's
+        // jumps). Each goes back to the game's own when no replay is playing, should it not be given back.
+        takeControls = function(r) {
+            local player = r.player;
+            local keyProc = GameSystem.getProcess("ControllerConfig");
+            r.keyProc = keyProc;
+            if (?keyProc) {
+                if (?keyProc.actionTable && ?keyProc.actionTable["jump"]) {
+                    r.jumpKC = keyProc.actionTable["jump"][0];
+                }
+                if (?keyProc.actionTable && ?keyProc.actionTable["stick"]) {
+                    r.stickKC = keyProc.actionTable["stick"][0];
+                }
+                if (!?keyProc.replaysIsKeyPressed) {
+                    keyProc.replaysIsKeyPressed = keyProc.isKeyPressed;
+                }
+                keyProc.isKeyPressed = function(desc) {
+                    global REPLAYS;
+                    if (!?REPLAYS.replay || !REPLAYS.replay.inputs) {
+                        return this.replaysIsKeyPressed(desc);
+                    }
+                    return REPLAYS.isKeyPressed(desc);
+                };
+            }
+            if (!?player.replaysOnKeyPress) {
+                player.replaysOnKeyPress = player.onKeyPress;
+                player.replaysOnKeyRelease = player.onKeyRelease;
+                player.replaysDoDirUpdate = player.doDirUpdate;
+            }
+            player.onKeyPress = function(kc) {
+                global REPLAYS;
+                if (!?REPLAYS.replay || !REPLAYS.replay.inputs) {
+                    return this.replaysOnKeyPress(kc);
+                }
+            };
+            player.onKeyRelease = function(kc) {
+                global REPLAYS;
+                if (!?REPLAYS.replay || !REPLAYS.replay.inputs) {
+                    return this.replaysOnKeyRelease(kc);
+                }
+            };
+            player.doDirUpdate = function(msElapsed) {
+                global REPLAYS;
+                local r = REPLAYS.replay;
+                if (!?r || !r.inputs) {
+                    return this.replaysDoDirUpdate(msElapsed);
+                }
+                this.logicalDir = r.input.dir;
+                this.dirPerc = r.input.perc;
+                return r.input.perc;
+            };
+        },
+
+        releaseControls = function(r) {
+            local keyProc = r.keyProc;
+            if (?keyProc && ?keyProc.replaysIsKeyPressed) {
+                keyProc.isKeyPressed = keyProc.replaysIsKeyPressed;
+                keyProc.replaysIsKeyPressed = null;
+            }
+            local player = r.player;
+            if (?player && ?player.replaysOnKeyPress) {
+                player.onKeyPress = player.replaysOnKeyPress;
+                player.onKeyRelease = player.replaysOnKeyRelease;
+                player.doDirUpdate = player.replaysDoDirUpdate;
+                player.replaysOnKeyPress = null;
+                player.replaysOnKeyRelease = null;
+                player.replaysDoDirUpdate = null;
+            }
+        },
+
+        // Whether a button the game asks about is held in the run
+        isKeyPressed = function(desc) {
+            local input = this.replay.input;
+            if (desc == "jump") {
+                return input.jump;
+            }
+            if (desc == "stick") {
+                return input.stick;
+            }
+            if (input.perc < 0.5) {
+                return false;
+            }
+            if (desc == "left") {
+                return input.dir.x < -0.38;
+            }
+            if (desc == "right") {
+                return input.dir.x > 0.38;
+            }
+            if (desc == "up") {
+                return input.dir.y > 0.38;
+            }
+            if (desc == "down") {
+                return input.dir.y < -0.38;
+            }
+            return false;
+        },
+
+        // What the run pressed changed: jumps are pressed (and let go) as you did
+        applyInput = function(r, value) {
+            local before = r.input;
+            r.input = RECORDING_UnpackInput(value);
+            if (r.input.jump != before.jump) {
+                this.press(r, r.jumpKC, r.input.jump);
+            }
+            if (r.input.stick != before.stick) {
+                this.press(r, r.stickKC, r.input.stick);
+            }
+        },
+
+        // A press (or a let go) of the run's: to the player, and to what has it (a swing, a vehicle, a tongue...),
+        // which go by presses too, to let go of it
+        press = function(r, kc, down) {
+            local player = r.player;
+            if (!?kc || !?player.replaysOnKeyPress) {
+                return;
+            }
+            if (down) {
+                player.replaysOnKeyPress(kc);
+            } else {
+                player.replaysOnKeyRelease(kc);
+            }
+            local holder = this.takeHolder(r);
+            if (?holder) {
+                this.feeding = true;
+                if (down && ?holder.onKeyPress) {
+                    holder.onKeyPress(kc);
+                } else if (!down && ?holder.onKeyRelease) {
+                    holder.onKeyRelease(kc);
+                }
+                this.feeding = false;
+            }
+        },
+
+        // What has the player (a swing, a vehicle...), with your own presses kept from it: only the run's reach it
+        takeHolder = function(r) {
+            local player = r.player;
+            if (!player.isEntityControlled()) {
+                return null;
+            }
+            local holder = player.getControllingEntity();
+            if (!?holder) {
+                return null;
+            }
+            if (!?holder.replaysWrapped) {
+                holder.replaysWrapped = true;
+                holder.replaysOnKeyPress = holder.onKeyPress;
+                holder.replaysOnKeyRelease = holder.onKeyRelease;
+                holder.onKeyPress = function(kc) {
+                    global REPLAYS;
+                    if (?REPLAYS.replay && REPLAYS.replay.inputs && !REPLAYS.feeding) {
+                        return; // yours, during a replay
+                    }
+                    if (?this.replaysOnKeyPress) {
+                        return this.replaysOnKeyPress(kc);
+                    }
+                };
+                holder.onKeyRelease = function(kc) {
+                    global REPLAYS;
+                    if (?REPLAYS.replay && REPLAYS.replay.inputs && !REPLAYS.feeding) {
+                        return;
+                    }
+                    if (?this.replaysOnKeyRelease) {
+                        return this.replaysOnKeyRelease(kc);
+                    }
+                };
+            }
+            return holder;
+        },
+
+
+        // Gives you the player back
+        stopReplay = function(why) {
+            local r = this.replay;
+            if (!?r) {
+                return;
+            }
+            if (r.paused) {
+                r.paused = false;
+                this.endPause(r);
+            }
+            this.replay = null;
+            // what's this mod's own first, so it's undone whatever is left of the level
+            global DONTPOSTBECAUSEYOUCHEATED;
+            DONTPOSTBECAUSEYOUCHEATED = null;
+            RECORDING_SetBlocked(this.ID, false);
+            this.log("replay stopped: " + why);
+            // then the player, if it's still there: leaving the level takes it apart (its state is gone)
+            local player = r.player;
+            if (?player && ?player.state && ?player.mainpb) {
+                this.releaseControls(r);
+                player.invincible = r.wasInvincible;
+                player.forceStickyOff = false;
+                if (?player.replaysStateID && player.state.getState() == player.replaysStateID) {
+                    player.state.changeState(player.DECISION_STATEID);
+                }
+            } else if (?r.keyProc && ?r.keyProc.replaysIsKeyPressed) {
+                r.keyProc.isKeyPressed = r.keyProc.replaysIsKeyPressed;
+                r.keyProc.replaysIsKeyPressed = null;
+            }
+        },
+
+        // Puts the music where it was as the run started (a replay's "music"): the sequencer's step and all of the
+        // level's step counters (cannons and such go by them)
+        setMusic = function(proc, music) {
+            if (!?music.step || music.step < -1) {
+                return;
+            }
+            proc.resetSequencers(music.step);
+            if (?music.stepForever) {
+                proc.step40 = music.step40;
+                proc.step80 = music.step80;
+                proc.step100 = music.step100;
+                proc.stepForever = music.stepForever;
+            }
+        },
+
+        // Moves the music on (or back) by that many steps, the sequencer's and all of the counters
+        shiftMusic = function(proc, d) {
+            local s40 = proc.step40;
+            local s80 = proc.step80;
+            local s100 = proc.step100;
+            local sf = proc.stepForever;
+            local n = MainSequencer.getNumStepsPerPattern();
+            local step = MainSequencer.getCurrentStep() + d;
+            if (?n && n > 0) {
+                step = ((step % n) + n) % n;
+            }
+            proc.resetSequencers(step);
+            proc.step40 = (((s40 + d) % 0x40) + 0x40) % 0x40;
+            proc.step80 = (((s80 + d) % 0x80) + 0x80) % 0x80;
+            proc.step100 = (((s100 + d) % 0x100) + 0x100) % 0x100;
+            proc.stepForever = sf + d;
+        },
+
+        updateReplay = function() {
+            local r = this.replay;
+            if (!?r) {
+                return;
+            }
+            local proc = GameSystem.getProcess("Platformer_Main");
+            if (!?proc || proc != r.proc || !?proc.player || proc.player != r.player || !?r.player.state
+                    || proc.isLoadingLevel()) {
+                this.stopReplay("left the level");
+                return;
+            }
+            local t = GameSystem.getMSSincePlayStart();
+            if (r.rebase) {
+                // playing on after a pause: the play timer starts again from about 0, so the replay's time is put
+                // where it stopped
+                r.rebase = false;
+                r.tOffset = t - r.pausedRT;
+                r.lastT = t;
+                r.resumeFrames = 120; // it can be some frames before it does
+            }
+            if (?r.resumeFrames && r.resumeFrames > 0) {
+                r.resumeFrames -= 1;
+                if (t < r.lastT) {
+                    // there it went back: the replay's time goes on from where it was
+                    r.tOffset = t - (r.lastT - r.tOffset);
+                    r.lastT = t;
+                    r.resumeFrames = 0;
+                }
+            }
+            if (t < r.lastT) {
+                if (r.lastT > 1000) {
+                    this.stopReplay("the level was restarted (time " + t + " after " + r.lastT + ")");
+                    return;
+                }
+                // the timer starting with the spawn, just after the restart: the replay starts from here
+                r.musicSet = false;
+                r.aligned = false;
+            }
+            local dt = t - r.lastT;
+            r.lastT = t;
+            global DONTPOSTBECAUSEYOUCHEATED;
+            DONTPOSTBECAUSEYOUCHEATED = true;
+            if (r.finished) {
+                // it stays where it beat the level (a finish line in the air: it would fall), till you go back
+                if (?r.freezeX && !r.player.isDead()) {
+                    r.player.PhysicsData.setPos(vector2D(r.freezeX, r.freezeY));
+                    r.player.setVel(vector2D(0.0, 0.0));
+                }
+                return;
+            }
+            if (r.paused) {
+                // the replay's time stands still, whether or not the play timer does
+                r.tOffset += dt;
+                return;
+            }
+            if (!r.musicSet && !proc.paused) {
+                r.musicSet = true;
+                local music = r.replay.music;
+                if (?music) {
+                    this.setMusic(proc, music);
+                    r.lastF = null; // that set the step count: the next one that comes is a step
+                    // the replay's time is moved so the music's next step comes when it did in the run: a step is
+                    // over 100 ms, which moves things such as shot out platforms a long way
+                    if (?music.msTillNextStep && ?music.t) {
+                        r.tOffset = t + MainSequencer.getMSTillNextStep() - (music.t + music.msTillNextStep);
+                    }
+                }
+            }
+
+            // the run's time
+            local rt = t - r.tOffset;
+            if (rt < 0) {
+                rt = 0;
+            }
+
+            // on the replay's first music step, the music is lined up with the run's to the frame: the step count
+            // it should be at by now, and the run's time moved so its steps came as these do
+            local m = r.replay.music;
+            local f = proc.stepForever;
+            if (r.musicSet && !r.aligned && ?m && ?m.anchorF && ?f && ?r.lastF && f != r.lastF && f >= 0) {
+                r.aligned = true;
+                local msPer = MainSequencer.getMSPerStep();
+                if (?m.msPerStep && m.msPerStep > 0) {
+                    msPer = m.msPerStep;
+                }
+                local k = RECORDING_Round((rt - m.anchorT) / (1.0 * msPer));
+                local expect = m.anchorF + k;
+                if (expect != f) {
+                    this.shiftMusic(proc, expect - f);
+                }
+                local e = rt - (m.anchorT + k * msPer);
+                r.tOffset += e;
+                rt -= e;
+                if (rt < 0) {
+                    rt = 0;
+                }
+                this.log("music lined up with the run's: " + (expect - f) + " step(s), " + MATH_INT(e) + " ms");
+            }
+            r.lastF = proc.stepForever;
+            local reader = r.reader;
+            local more = reader.sampleAt(rt);
+            if (r.inputs) {
+                this.updateWithInputs(r, proc, rt);
+            } else {
+                this.updateAlongPath(r, proc, rt);
+            }
+            if (!?this.replay) {
+                return;
+            }
+
+            local player = r.player;
+            if (!more || (reader.flags & RECORDING_FLAG_WON) != 0) {
+                r.finished = true;
+                r.freezeX = reader.x; // where the run ended: where it beat the level
+                r.freezeY = reader.y;
+                if (!r.inputs) {
+                    player.setVel(vector2D(0.0, 0.0)); // it would go on at its last speed
+                }
+                local text = "replay finished";
+                if (r.inputs) {
+                    text = text + ": put back on its path " + r.snaps + " time(s), at most "
+                        + MATH_INT(r.maxError / SW * 100) / 100.0 + " cells off before that; left to ride what moves "
+                        + "for " + r.relative + " frame(s)";
+                }
+                this.log(text);
+                // it stays where it ended, the run's controls let go, till you go back (Circle): there's time to save it
+                if (r.inputs) {
+                    if (r.input.jump) {
+                        this.press(r, r.jumpKC, false);
+                    }
+                    if (r.input.stick) {
+                        this.press(r, r.stickKC, false);
+                    }
+                    r.input = RECORDING_UnpackInput(0);
+                }
+            }
+        },
+
+        takeEvents = function(r, proc, t) {
+            local events = r.reader.takeEvents(t);
+            if (?events) {
+                foreach (i and e in events) {
+                    this.applyEvent(r, proc, e);
+                }
+            }
+        },
+
+        // The run's inputs, played by the player; it's kept on the run's path
+        updateWithInputs = function(r, proc, t) {
+            local player = r.player;
+            local reader = r.reader;
+            local flags = reader.flags;
+            this.takeEvents(r, proc, t);
+
+            // it can't be killed, but when the run died: then as the game kills you
+            local runDead = (flags & RECORDING_FLAG_DEAD) != 0;
+            player.invincible = !runDead;
+            if (runDead && !r.killed) {
+                r.killed = true;
+                if (!player.isDead()) {
+                    SYSTEMHELPER_NotifyEvent("KillPlayer", player.Entity, player.Entity, vector2D(0.0, 1.0));
+                }
+            } else if (!runDead) {
+                r.killed = false;
+            }
+
+            // something has the player that let go of the run's (a swing it missed the jump off): it lets go
+            this.takeHolder(r);
+            local runHeld = (flags & (RECORDING_FLAG_CONTROLLED | RECORDING_FLAG_VEHICLE)) != 0;
+            if (player.isEntityControlled() && !runHeld && !player.isDead()) {
+                r.heldMs += t - r.pt;
+                if (r.heldMs > this.HELD_MS) {
+                    r.heldMs = 0;
+                    this.log("let go of what had the player at " + MATH_INT(t) + " ms (the run's was let go)");
+                    player.setIsEntityControlled(false);
+                }
+            } else {
+                r.heldMs = 0;
+            }
+
+            // kept on the path, but not while it's spawning, dead, won, or something has it (a pipe, a vehicle)
+            local sid = player.state.getState();
+            local dt = t - r.pt;
+            if (!runDead && !player.isDead() && dt > 0 && !player.isEntityControlled()
+                    && (flags & (RECORDING_FLAG_CONTROLLED | RECORDING_FLAG_VEHICLE)) == 0
+                    && sid != player.FIRSTSPAWN_STATEID && sid != player.BIRTH_STATEID
+                    && sid != player.RESPAWNING_STATEID && sid != player.WIN_STATEID) {
+                // where it should be: on the run's path. But not while it's stuck to something that moves: that
+                // carries it as it carried you, and needn't be where it was then (not all of a level moves to the
+                // music), or be the same one (one of a row of platforms); pulling the player to the path would pull
+                // it off. Once it's off, it's pulled back.
+                local tx = reader.x;
+                local ty = reader.y;
+                local riding = false;
+                local body = RECORDING_GetStickBody(player);
+                if (?body) {
+                    local v = body.getVel();
+                    local fast = SW * this.MOVING;
+                    riding = v.x * v.x + v.y * v.y > fast * fast;
+                }
+                if (riding) {
+                    r.relative += 1;
+                    r.px = reader.x;
+                    r.py = reader.y;
+                    r.pt = t;
+                    return;
+                }
+                local pos = player.PhysicsData.getPos();
+                local ex = tx - pos.x;
+                local ey = ty - pos.y;
+                local d2 = ex * ex + ey * ey;
+                local snap = SW * this.SNAP_SW;
+                local from = SW * this.CORRECT_FROM_SW;
+                if (d2 > snap * snap) {
+                    local d = MATH_SQRT(d2);
+                    r.snaps += 1;
+                    if (r.snaps <= this.MAX_SNAP_LOGS) {
+                        this.log("put back on the path at " + MATH_INT(t) + " ms: " + MATH_INT(d / SW * 100) / 100.0
+                            + " cells off");
+                    }
+                    player.PhysicsData.setPos(vector2D(tx, ty));
+                    local far = SW * RECORDING_SNAP_SW;
+                    local mx = reader.x - r.px;
+                    local my = reader.y - r.py;
+                    if (mx < far && mx > -far && my < far && my > -far) {
+                        player.setVel(vector2D(mx / dt, my / dt));
+                    }
+                } else if (d2 > from * from) {
+                    if (d2 > r.maxError * r.maxError) {
+                        r.maxError = MATH_SQRT(d2);
+                    }
+                    local k = dt / (1.0 * this.CORRECT_MS);
+                    if (k > 1.0) {
+                        k = 1.0;
+                    }
+                    player.PhysicsData.setPos(vector2D(pos.x + ex * k, pos.y + ey * k));
+                }
+            }
+            r.px = reader.x;
+            r.py = reader.y;
+            r.pt = t;
+        },
+
+        // A run without inputs: the player is moved along its path, in a state of its own that does nothing
+        updateAlongPath = function(r, proc, t) {
+            local player = r.player;
+            local reader = r.reader;
+            local flags = reader.flags;
+            if (!r.started) {
+                // the spawn plays as it does, until it's over, or the run had left the spawn by now (or after 3 s)
+                local sid = player.state.getState();
+                local dx = reader.x - r.replay.x * reader.u;
+                local dy = reader.y - r.replay.y * reader.u;
+                local moved = dx * dx + dy * dy > SW * SW * 0.25;
+                if ((sid == player.FIRSTSPAWN_STATEID || sid == player.BIRTH_STATEID || sid == player.RESPAWNING_STATEID)
+                        && !moved && t < 3000) {
+                    return;
+                }
+                r.started = true;
+            }
+            player.invincible = true;
+            this.takeEvents(r, proc, t);
+
+            local dead = (flags & RECORDING_FLAG_DEAD) != 0;
+            if (dead && !player.isDead()) {
+                player.die(vector2D(0.0, 1.0));
+                if (?proc.deathSoundFilename) {
+                    Audio.playSound(proc.deathSoundFilename, 0, 0.39);
+                }
+            } else if (!dead && player.isDead()) {
+                player.rebirth();
+            }
+
+            if (!player.isDead() && player.state.getState() != player.WIN_STATEID) {
+                if (player.state.getState() != player.replaysStateID) {
+                    player.state.changeState(player.replaysStateID);
+                }
+                local x = reader.x;
+                local y = reader.y;
+                local v = vector2D(0.0, 0.0);
+                local dt = t - r.pt;
+                local far = SW * RECORDING_SNAP_SW;
+                if (dt > 0 && x - r.px < far && r.px - x < far && y - r.py < far && r.py - y < far) {
+                    v = vector2D((x - r.px) / dt, (y - r.py) / dt);
+                }
+                player.PhysicsData.setPos(vector2D(x, y));
+                player.setVel(v);
+                player.setIsForceStickyOff((flags & RECORDING_FLAG_STICKY) == 0);
+            }
+            r.px = reader.x;
+            r.py = reader.y;
+            r.pt = t;
+        },
+
+        applyEvent = function(r, proc, e) {
+            if (e.type == RECORDING_EVENT_INPUT) {
+                if (r.inputs) {
+                    this.applyInput(r, e.value);
+                }
+            } else if (e.type == RECORDING_EVENT_STICK) {
+                r.stick = RECORDING_UnpackStick(e.value);
+            } else if (e.type == RECORDING_EVENT_FPS) {
+                r.runFps = e.value;
+            } else if (e.type == RECORDING_EVENT_FRAME) {
+                r.runFps = e.value; // the slowest frame of the last 200 ms: a dropped frame shows
+                if (!?r.fpsTop || e.value > r.fpsTop) {
+                    r.fpsTop = e.value; // what it is when nothing drops
+                }
+            } else if (e.type == RECORDING_EVENT_NOTE_GOT || e.type == RECORDING_EVENT_NOTE_LOST) {
+                local notes = proc.notePlants;
+                if (!?notes || !?notes.size || e.value >= notes.size) {
+                    return;
+                }
+                local note = notes[e.value];
+                if (!?note) {
+                    return;
+                }
+                local got = note.isGot();
+                if (e.type == RECORDING_EVENT_NOTE_GOT && !got) {
+                    note.setGot(true);
+                    SYSTEMHELPER_NotifyEvent("NotePlant_Get", note); // its sound, and the count
+                } else if (e.type == RECORDING_EVENT_NOTE_LOST && got) {
+                    note.setGot(false);
+                }
+            } else if (e.type == RECORDING_EVENT_MUSIC) {
+                // the level's steps since it started (in runs recorded with all of the counters; before, the value
+                // was something else)
+                if (!?r.replay.music || !?r.replay.music.stepForever || !?proc.stepForever || proc.stepForever < 0) {
+                    return;
+                }
+                local d = e.value - (proc.stepForever % 4096);
+                if (d > 2048) {
+                    d -= 4096;
+                } else if (d < -2048) {
+                    d += 4096;
+                }
+                if (d >= this.MUSIC_DRIFT_STEPS || d <= -this.MUSIC_DRIFT_STEPS) {
+                    this.shiftMusic(proc, d);
+                    this.log("music put back in step at " + MATH_INT(e.t) + " ms: " + d + " step(s)");
+                }
+            }
+        },
+
+        // -------------------------------------------------------------------------------------------------------------
+        // While a replay plays: what the run is pressing, in a small box over the player (the stick, R and X: all the
+        // player reads of the controls); and at the top right, whose run it is, where and when, the run's frame rate,
+        // a timeline, and its buttons
+
+        // The buttons shown over the player, each { label, held, round }: those that matter now
+        overlayButtons = function(r) {
+            return {
+                { label = "R", held = r.input.stick, round = false },
+                { label = "X", held = r.input.jump, round = true },
+            };
+        },
+
+        // The shapes the panels are drawn with, each 1 across (scaled as drawn)
+        overlayShapes = function() {
+            local o = this.overlay;
+            if (?o) {
+                return o;
+            }
+            local tri = Video.beginShape(SHAPETYPE_TRIANGLESTRIP, 3);
+            tri.plotVertex(-0.5, -0.36, 0);
+            tri.plotVertex(0.5, -0.36, 0);
+            tri.plotVertex(0.0, 0.5, 0);
+            tri.endShape();
+            o = {
+                round = VIDEOHELPER_DrawFilledRoundedRectCentered(null, 0, 0, 0, 1.0, 1.0, 1.0),
+                box = VIDEOHELPER_DrawFilledRoundedRectCentered(null, 0, 0, 0, 1.0, 1.0, 0.15),
+                pill = VIDEOHELPER_DrawFilledRoundedRectCentered(null, 0, 0, 0, 1.0, 1.0, 0.4),
+                square = VIDEOHELPER_DrawFilledRoundedRectCentered(null, 0, 0, 0, 1.0, 1.0, 0.08),
+                tri = tri,
+            };
+            this.overlay = o;
+            return o;
+        },
+
+        shape = function(drawList, shape, x, y, w, h) {
+            drawList.pushMatrix();
+            drawList.translate(x, y);
+            drawList.scale(w, h);
+            drawList.drawShape(shape);
+            drawList.popMatrix();
+        },
+
+        // A button's icon, as the game's are: a dark disc with its shape in white (circle, square, triangle, cross)
+        drawIcon = function(drawList, kind, x, y, size, alpha) {
+            local o = this.overlayShapes();
+            if (kind != "r" && kind != "l") {
+                drawList.setColour("cory_brown", alpha);
+                this.shape(drawList, o.round, x, y, size, size);
+            }
+            drawList.setColour("cory_white", alpha);
+            if (kind == "circle") {
+                this.shape(drawList, o.round, x, y, size * 0.56, size * 0.56);
+                drawList.setColour("cory_brown", alpha);
+                this.shape(drawList, o.round, x, y, size * 0.34, size * 0.34);
+            } else if (kind == "square") {
+                this.shape(drawList, o.square, x, y, size * 0.48, size * 0.48);
+                drawList.setColour("cory_brown", alpha);
+                this.shape(drawList, o.square, x, y, size * 0.28, size * 0.28);
+            } else if (kind == "triangle") {
+                this.shape(drawList, o.tri, x, y + size * 0.02, size * 0.6, size * 0.6);
+                drawList.setColour("cory_brown", alpha);
+                this.shape(drawList, o.tri, x, y - size * 0.01, size * 0.3, size * 0.3);
+            } else if (kind == "r" || kind == "l") {
+                // a shoulder button: a rectangle, R (L) on the Vita, R1 (L1) elsewhere (wider: see iconWidth)
+                local label = "R";
+                if (kind == "l") {
+                    label = "L";
+                }
+                if (!(?MODCORE_GetPlatform && MODCORE_GetPlatform() == "psvita")) {
+                    label = label + "1";
+                }
+                drawList.setColour("cory_brown", alpha);
+                this.shape(drawList, o.box, x, y, this.iconWidth(kind, size), size * 0.85);
+                drawList.setColour("cory_white", alpha);
+                local text = size * 0.62;
+                FONTHELPER_SetBoldSmallFont(drawList);
+                drawList.printUntranslated(x - size, x + size, y - text / 3.0, 0, label, text, TEXTALIGN_CENTER);
+            } else {
+                drawList.pushMatrix();
+                drawList.translate(x, y);
+                drawList.rotateZ(TWOPI / 8.0);
+                this.shape(drawList, o.square, 0, 0, size * 0.56, size * 0.12);
+                this.shape(drawList, o.square, 0, 0, size * 0.12, size * 0.56);
+                drawList.popMatrix();
+            }
+        },
+
+        // How wide drawIcon draws that icon: the shoulder buttons are wider than the others
+        iconWidth = function(kind, size) {
+            if (kind == "r" || kind == "l") {
+                if (?MODCORE_GetPlatform && MODCORE_GetPlatform() == "psvita") {
+                    return size * 1.25;
+                }
+                return size * 1.6;
+            }
+            return size;
+        },
+
+        // Where the player is on the screen, from 0 to 1 each way (y up), or null
+        playerOnScreen = function(r) {
+            local player = r.player;
+            if (!?player.PhysicsData) {
+                return null;
+            }
+            local p = player.PhysicsData.getPos();
+            local dims = CAMERAHELPER_GetDimsGivenZ(Video.getCameraPosZ());
+            if (!?dims || dims.x <= 0 || dims.y <= 0) {
+                return null;
+            }
+            return {
+                x = (p.x - Video.getCameraPosX()) / dims.x + 0.5,
+                y = (p.y - Video.getCameraPosY()) / dims.y + 0.5,
+                cellH = SW / dims.y, // a grid cell's height on the screen
+            };
+        },
+
+        // Draws the panels, with the level's overlays (Platformer/Main.gm): the pause menu's background goes over them.
+        // They're drawn into a list of their own, then that's drawn: the level's has only so much room, and a long
+        // level's timeline (a mark a note) overflowed it, which could crash the game.
+        drawOverlay = function(parentList) {
+            local r = this.replay;
+            if (!?r || !?r.player.state) {
+                return;
+            }
+            if (!?this.overlayList) {
+                this.overlayList = Video.createDynamicDrawList(128 * 8 * 16, 128 * 8 * 128);
+                this.overlayList.setDebugID("replays overlay");
+            }
+            local drawList = this.overlayList;
+            drawList.reset();
+            local H = SW * 36.0; // the screen's height, in these units (as the toasts')
+            local aspect = Video.getAspectRatio();
+            drawList.setupAspectRatioOrthoView();
+            drawList.pushAttributes();
+            drawList.setAttrDepthTest(false);
+            drawList.setAttrDepthWrite(false);
+            drawList.pushMatrix();
+            drawList.scale(1.0 / H, 1.0 / H);
+            local where = this.playerOnScreen(r);
+            local fadeTarget = 1.0;
+            if (this.uiHidden) {
+                fadeTarget = 0.0;
+            }
+            this.uiShown += (fadeTarget - this.uiShown) * 0.2;
+            if (this.uiShown > 0.01) {
+                this.drawInfo(drawList, r, H, aspect, where);
+            }
+            drawList.popMatrix();
+            drawList.popAttributes();
+            parentList.callDrawList(drawList);
+        },
+
+        // The run's controls, in a row ending at right (y its middle): the stick (the dot goes as far as it was
+        // pushed), and R and X, lit while held. Returns how wide it is.
+        drawControls = function(drawList, r, right, y, alpha) {
+            local o = this.overlayShapes();
+            local STICK = SW * 0.62;
+            local DOT = SW * 0.26;
+            local BUTTON = SW * 1.15;
+            local GAP = SW * 0.35;
+            local TEXT = SW * 0.75;
+            local buttons = this.overlayButtons(r);
+            local nb = tableCount(buttons);
+            local w = STICK * 2.0 + nb * (GAP + BUTTON);
+            local x = right - w;
+            local input = r.input;
+            drawList.setColour("cory_grey", 0.4 * alpha);
+            this.shape(drawList, o.round, x + STICK, y, STICK * 2.0, STICK * 2.0);
+            local reach = (STICK - DOT) * input.perc;
+            if (input.perc > 0) {
+                drawList.setColour("cory_orange", alpha);
+            } else {
+                drawList.setColour("cory_brown", 0.6 * alpha);
+            }
+            this.shape(drawList, o.round, x + STICK + input.dir.x * reach, y + input.dir.y * reach, DOT * 2.0, DOT * 2.0);
+            x += STICK * 2.0 + GAP;
+            FONTHELPER_SetBoldSmallFont(drawList);
+            for (i = 0; i < nb; i += 1) {
+                local b = buttons[i];
+                if (b.held) {
+                    drawList.setColour("cory_orange", alpha);
+                } else {
+                    drawList.setColour("cory_grey", 0.4 * alpha);
+                }
+                if (b.round) {
+                    this.shape(drawList, o.round, x + BUTTON / 2.0, y, BUTTON, BUTTON);
+                } else {
+                    this.shape(drawList, o.box, x + BUTTON / 2.0, y, BUTTON, BUTTON * 0.75);
+                }
+                if (b.held) {
+                    drawList.setColour("cory_white", alpha);
+                } else {
+                    drawList.setColour("cory_brown", 0.85 * alpha);
+                }
+                drawList.printUntranslated(x, x + BUTTON, y - TEXT / 3.0, 0, b.label, TEXT, TEXTALIGN_CENTER);
+                x += BUTTON + GAP;
+            }
+            return w;
+        },
+
+        // Whose run, where and when; the run's frame rate; the timeline; its buttons. At the top right; it fades
+        // when the player is behind it.
+        drawInfo = function(drawList, r, H, aspect, where) {
+            local o = this.overlayShapes();
+            local replay = r.replay;
+            local PAD = SW * 1.2;
+            local GAP = SW * 0.7;
+            local TEXT = SW * 1.0;
+            local LINE = SW * 1.5;
+            local BAR = SW * 0.45;
+            local ICON = SW * 1.2;
+            local w = SW * 28.0;
+            local h = GAP + LINE * 4.0 + GAP;
+            local cx = aspect * H / 2.0 - PAD - w / 2.0;
+            local cy = H / 2.0 - PAD - h / 2.0;
+
+            // fades when the player is behind it
+            local target = 1.0;
+            if (?where) {
+                local left = (cx - w / 2.0) / (aspect * H) + 0.5;
+                local right = (cx + w / 2.0) / (aspect * H) + 0.5;
+                local bottom = (cy - h / 2.0) / H + 0.5;
+                local top = (cy + h / 2.0) / H + 0.5;
+                local m = 0.04;
+                if (where.x > left - m && where.x < right + m && where.y > bottom - m && where.y < top + m) {
+                    target = 0.25;
+                }
+            }
+            if (!?this.overlayAlpha) {
+                this.overlayAlpha = target;
+            }
+            this.overlayAlpha += (target - this.overlayAlpha) * 0.15;
+            local alpha = this.overlayAlpha * this.uiShown;
+
+            drawList.setColour("cory_white", 0.85 * alpha);
+            this.shape(drawList, o.box, cx, cy, w, h);
+            local left = cx - w / 2.0 + GAP;
+            local right = cx + w / 2.0 - GAP;
+            local y = cy + h / 2.0 - GAP - LINE / 2.0; // the middle of the line being drawn
+
+            // whose run, and whether it's saved; and the run's controls (a run with its inputs)
+            local saved = ?replay.savedID;
+            local whose = "Your run";
+            if (?replay.player) {
+                whose = replay.player + "'s run";
+            }
+            local whoRight = right;
+            if (r.inputs) {
+                whoRight -= this.drawControls(drawList, r, right, y, alpha) + SW * 0.6;
+            }
+            if (!saved) {
+                FONTHELPER_SetBoldSmallFont(drawList);
+                drawList.setColour("cory_orange", alpha);
+                drawList.printUntranslated(left, whoRight, y - TEXT / 3.0, 0, "Not saved", TEXT, TEXTALIGN_RIGHT);
+                whoRight -= SW * 5.5;
+            }
+            FONTHELPER_SetBoldSmallFont(drawList);
+            drawList.setColour("cory_brown", alpha);
+            drawList.printUntranslated(left, whoRight, y - TEXT / 3.0, 0, whose, TEXT, TEXTALIGN_LEFT | TEXTCUTOFF_ELLIPSES);
+            y -= LINE;
+
+            // when; and what it was played on, with the run's frame rate at this point of it (dropped frames play out
+            // a little differently)
+            FONTHELPER_SetNormalSmallFont(drawList);
+            drawList.setColour("cory_brown", alpha);
+            drawList.printUntranslated(left, right, y - TEXT / 3.0, 0, "Played " + REPLAYS_FormatDate(replay.date), TEXT,
+                TEXTALIGN_LEFT);
+            local fps = "?";
+            if (?r.runFps) {
+                fps = "" + r.runFps;
+                if (?r.fpsTop && r.runFps < r.fpsTop * 0.85) {
+                    drawList.setColour("cory_orange", alpha); // it was dropping frames
+                }
+            }
+            local played = fps + " fps";
+            if (?replay.platform && ?MODCORE_GetPlatform && ?MODCORE_GetPlatformName) {
+                played = MODCORE_GetPlatformName(replay.platform) + " - " + played;
+            }
+            drawList.printUntranslated(left, right, y - TEXT / 3.0, 0, played, TEXT, TEXTALIGN_RIGHT);
+            drawList.setColour("cory_brown", alpha);
+            y -= LINE;
+
+            // the timeline: how far it's played, a mark for each note the run got; and the time
+            local length = replay.time;
+            local now = r.lastT - r.tOffset;
+            if (now < 0 || !?r.lastT) {
+                now = 0;
+            }
+            if (now > length || r.finished) {
+                now = length;
+            }
+            local timeW = SW * 8.6;
+            local barL = left;
+            local barR = right - timeW;
+            local barW = barR - barL;
+            drawList.setColour("cory_grey", 0.35 * alpha);
+            this.shape(drawList, o.pill, barL + barW / 2.0, y, barW, BAR);
+            if (length > 0) {
+                local doneW = barW * now / length;
+                if (doneW > BAR) {
+                    drawList.setColour("cory_orange", alpha);
+                    this.shape(drawList, o.pill, barL + doneW / 2.0, y, doneW, BAR);
+                }
+                drawList.setColour("cory_brown", alpha);
+                foreach (i and nt in r.noteTimes) {
+                    this.shape(drawList, o.square, barL + barW * nt / length, y, SW * 0.12, BAR * 1.9);
+                }
+            }
+            FONTHELPER_SetBoldSmallFont(drawList);
+            drawList.setColour("cory_brown", alpha);
+            drawList.printUntranslated(barR, right, y - TEXT * 0.9 / 3.0, 0,
+                RECORDING_FormatTime(now) + " / " + RECORDING_FormatTime(length), TEXT * 0.9, TEXTALIGN_RIGHT);
+            y -= LINE;
+
+            // its buttons (X: hides it, and shows it again)
+            local hints = { { kind = "circle", text = "Back" } };
+            if (!?replay.savedID) {
+                hints[1] = { kind = "square", text = "Save" };
+            } else {
+                hints[1] = { kind = "triangle", text = "Delete" };
+            }
+            hints[2] = { kind = "r", text = "Restart" };
+            hints[3] = { kind = "l", text = "Hide" };
+            if (r.paused) {
+                hints[4] = { kind = "cross", text = "Play" };
+            } else {
+                hints[4] = { kind = "cross", text = "Pause" };
+            }
+            local x = left;
+            for (i = 0; i < 5; i += 1) {
+                local hint = hints[i];
+                local iw = this.iconWidth(hint.kind, ICON);
+                this.drawIcon(drawList, hint.kind, x + iw / 2.0, y, ICON, alpha);
+                FONTHELPER_SetNormalSmallFont(drawList);
+                drawList.setColour("cory_brown", alpha);
+                drawList.printUntranslated(x + iw + SW * 0.35, right, y - TEXT / 3.0, 0, hint.text, TEXT, TEXTALIGN_LEFT);
+                x += iw + SW * 0.35 + hint.text.Length() * TEXT * 0.46 + SW * 0.9; // the text's about this wide
+            }
+            return alpha;
+        },
+    };
+
+    if (?GAMEUPDATEDATA) {
+        // The game saves (save.json, the downloaded levels' list...) by queueing requests, then startSave(), which
+        // fails while another save is being made. So the runs are saved along with the game's own saves, as one,
+        // rather than in a save of their own that one of the game's could come in the middle of.
+        if (!?GAMEUPDATEDATA.replaysStartSave) {
+            GAMEUPDATEDATA.replaysStartSave = GAMEUPDATEDATA.startSave;
+            GAMEUPDATEDATA.startSave = function(callbackTable, force) {
+                global REPLAYS;
+                if (!this.isSaveBusy() && REPLAYS.flush() > 0) {
+                    callbackTable = REPLAYS.wrapCallback(callbackTable);
+                }
+                return this.replaysStartSave(callbackTable, force);
+            };
+        }
+        // a replay wins nothing: touching the goal doesn't win (no win screen, no record posted, no level completed,
+        // no trophy), as the game's events all go by SYSTEMHELPER_NotifyEvent
+        global REPLAYS_GameNotifyEvent;
+        if (!?REPLAYS_GameNotifyEvent) {
+            REPLAYS_GameNotifyEvent = SYSTEMHELPER_NotifyEvent;
+            global SYSTEMHELPER_NotifyEvent = function(eventName, a, b, c, d, e, f, g) {
+                global REPLAYS;
+                global REPLAYS_GameNotifyEvent;
+                if (eventName == "Player_Win" && ?REPLAYS.replay) {
+                    return;
+                }
+                return REPLAYS_GameNotifyEvent(eventName, a, b, c, d, e, f, g);
+            };
+        }
+
+        RECORDING_AddRunListener(function(replay) {
+            global REPLAYS;
+            REPLAYS.onRun(replay);
+        });
+        GAMEUPDATEDATA.registerAction(REPLAYS);
+        REPLAYS.status("Ready");
+    }
+}
+
+// The player's state while a replay moves it: it does nothing, so the controls don't either
+global REPLAYS_ReplayState = function() {
+    return {
+        init = function(parent) {
+            return true;
+        },
+        update = function(msElapsed, parent) {
+        },
+        postUpdate = function(msElapsed, parent) {
+        },
+        onStateSteal = function(s, parent) {
+        },
+        onChangeState = function(s, parent) {
+        },
+    };
+};
+
+// ---------------------------------------------------------------------------------------------------------------------
+// For other mods
+
+// Plays that replay in the level being played (it should be of that level). context is optional: { fromMenu } (the
+// replay was opened from outside the level: going back leaves it).
+global REPLAYS_Watch = function(replay, context) {
+    global REPLAYS;
+    return REPLAYS.watch(replay, context);
+};
+
+global REPLAYS_IsReplaying = function() {
+    global REPLAYS;
+    return ?REPLAYS.replay;
+};
+
+// How far the replay playing is, in ms (the run's time: it stands still while paused, and is the run's length once it's
+// over), or null when none is playing. The game's play timer isn't that: it goes on while paused, and starts again after.
+global REPLAYS_GetTime = function() {
+    global REPLAYS;
+    local r = REPLAYS.replay;
+    if (!?r || !?r.lastT) {
+        return null;
+    }
+    local t = r.lastT - r.tOffset;
+    if (t < 0) {
+        t = 0;
+    }
+    if (r.finished || t > r.replay.time) {
+        t = r.replay.time;
+    }
+    return t;
+};
+
+// Whether the replay's panel (with its time) is on screen
+global REPLAYS_IsPanelShown = function() {
+    global REPLAYS;
+    return ?REPLAYS.replay && REPLAYS.uiShown > 0.05;
+};
+
+global REPLAYS_StopReplay = function() {
+    global REPLAYS;
+    REPLAYS.stopReplay("stopped");
+};
+
+// The saved replays (index entries: id, file, key, level, time, notes, totalNotes, deaths, date, player, where), of
+// that level, or all of them for null, newest first
+global REPLAYS_List = function(key) {
+    global REPLAYS;
+    return REPLAYS.listReplays(key);
+};
+
+// The best run of that level you've finished ({ time, notes }), or null
+global REPLAYS_GetBest = function(key) {
+    global REPLAYS;
+    return REPLAYS.getBest(key);
+};
+
+// The run you last finished (a replay, with .pb and .savedID), or null
+global REPLAYS_GetLastRun = function() {
+    global REPLAYS;
+    return REPLAYS.lastRun;
+};
+
+GameMonkeyScript.loadScript("SoundShaper/Replays/UI.gm");
+
+// Draws the replay's panels (called from Platformer/Main.gm, with the level's overlays)
+global REPLAYS_DrawOverlay = function(drawList) {
+    global REPLAYS;
+    REPLAYS.drawOverlay(drawList);
+};

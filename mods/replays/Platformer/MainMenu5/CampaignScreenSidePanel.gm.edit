@@ -1,0 +1,7 @@
+# replays: "R Replays" over the campaign screen's leaderboard button: the chosen level's saved replays
+
+@@ before any-indent
+this.playScreenshotButton=this.addButton(
+@@ insert
+REPLAYS_SetupCampaignPanel(this, cx, cy, w, h); // replays
+@@ end

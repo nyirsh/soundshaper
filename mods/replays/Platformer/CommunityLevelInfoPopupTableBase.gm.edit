@@ -1,0 +1,7 @@
+# replays: "Square Replays" under the community level popup, by Play: the level's saved replays
+
+@@ after any-indent
+this.setupButtonsAfterInit();
+@@ insert
+REPLAYS_SetupCommunityPopup(this); // replays
+@@ end

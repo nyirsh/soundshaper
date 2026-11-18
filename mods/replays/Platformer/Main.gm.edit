@@ -1,0 +1,8 @@
+# replays: the replay's panels are drawn with the level's own overlays, so what's drawn after them (the fade out,
+# the pause menu's dark background) goes over them too
+
+@@ after any-indent
+this.winState.call("postDraw",drawList,this);
+@@ insert
+REPLAYS_DrawOverlay(drawList); // replays
+@@ end

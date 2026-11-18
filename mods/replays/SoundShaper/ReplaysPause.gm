@@ -1,0 +1,20 @@
+// A process of replays' (see SoundShaper/Mods/replays.gm), in a script of its own at the path its name gives ("_" for
+// "/"), as the engine finds processes by it. It does nothing but pause the game while it's there, as the pause menu
+// does, for a paused replay.
+
+global SoundShaper_ReplaysPause = function(p) {
+    return table(
+        Process = p,
+
+        constructor = function() {
+        },
+
+        init = function() {
+            GameSystem.setAsPauseProcess(true, this.Process);
+            return true;
+        },
+
+        update = function(msElapsed) {
+        }
+    );
+};
