@@ -1,6 +1,6 @@
 # Replays
 
-Keeps the replays you save of your runs in the savedata, and plays them back with the real player. It uses the runs that [Recording](../recording) records. The replays stay on the console rather than syncing anywhere: it works signed in or not.
+Shows the replays you save of your runs, and plays them back with the real player. It uses the runs that [Recording](../recording) records, and that mod keeps the saved ones. The replays stay on the console rather than syncing anywhere: it works signed in or not.
 
 ## Saving replays
 
@@ -12,7 +12,7 @@ Nothing is saved on its own: you save the runs you want to keep.
 
 The run you last finished is kept (in memory, about 25 KB a 5-minute run) till you finish another one, so you can watch it and save it from the win screen.
 
-Each saved replay is a file of its own in the savedata (`ghost_<id>.json.z`, compressed: a minute is a few KB), and `ghosts_index.json.z` lists them, with what the lists show of each, and your best run of each level (for "new best"). These are written along with the next save the game makes itself, as the game can't make two saves at once (a save of the mod's own could make one of the game's fail). If the game hasn't saved by then, they're saved on their own: half a second after you save or delete a replay, 4 seconds after a win (so not over the win screen's own save). No replay is saved when the savedata has less than 256 KB left.
+[Recording](../recording) saves them (`RECORDING_SaveRun`, `RECORDING_DeleteRun`, `RECORDING_ListRuns`: see its README, which says how and when): this mod only asks it to, from the menus.
 
 The Mods list shows how saving went, as this mod's status.
 
@@ -23,7 +23,7 @@ The Mods list shows how saving went, as this mod's status.
 - **The campaign screen**: **R Replays**, over the leaderboard's button: the chosen level's (this works offline too).
 - **The settings menu**: **Replays**: all of them, of every level.
 
-A list shows each replay's time, notes and date (and level, in the list of all of them), newest first. Up and down choose one; **X Watch**, **Triangle Delete** (it asks first) and **Circle Back**.
+A list shows each replay's time, notes and date (and level, in the list of all of them), newest first. Up and down choose one; **X Watch**, **Triangle Delete** (it asks first) and **Circle Back**. A run played with a cheat is kept too, and its panel says "(cheated)" after the date; it still posts no score.
 
 Watching one in its level plays it there (restarting it). From a menu, its level is loaded first (and not restarted again: it's fresh): a campaign level, or a community level you've downloaded (the same version). A community level that isn't downloaded is loaded from the server when you're online (as Play does), or is watched from its Community popup's Replays; offline, it needs to be downloaded (the same version).
 
@@ -50,7 +50,7 @@ What the run was played on comes from [Mod core](../mod-core)'s `MODCORE_GetPlat
 
 A run recorded before inputs were (by an older version of Recording) is played the old way: the player is moved along its path, so the level doesn't react to it as well. Its log says each time the player had to be put back on the path, and, when the replay ends, how often, how far it drifted, and for how long it rode things that move.
 
-Not yet: vehicles read some of their buttons from the controller directly, so a vehicle the run drove isn't driven as it was. The player is put back on the path once it's out.
+Vehicles read R1, L1 and Square from the controller themselves (a car turns in the air with R1 and L1, and boosts with Square): those are recorded while in a vehicle (new in recordings from now on), and a vehicle gets the run's while a replay plays. When the run gets out of a vehicle, the vehicle lets go of the player. The player is put back on the path once it's out. A car is moved back to the path too (body and wheels together). The run records when a car explodes, and a replay's car only explodes then: it may land differently from yours, and an exploding car that lands upside down would otherwise blow up when yours didn't (recordings from before this have no explosions in them, so their cars never explode).
 
 ## Files
 
@@ -68,13 +68,10 @@ Not yet: vehicles read some of their buttons from the controller directly, so a 
 
 ## Functions
 
-For other mods:
+For other mods (`RECORDING_ListRuns`, `RECORDING_GetBest` and `RECORDING_GetLastRun` give what's saved):
 
 | Function | |
 | --- | --- |
-| `REPLAYS_List(key)` | The saved replays of that level (or all of them, for `null`), newest first: `{ id, file, key, level, time, notes, totalNotes, deaths, date, player, where }`. |
-| `REPLAYS_GetBest(key)` | Your best run of that level (`{ time, notes }`), saved or not, or `null`. |
-| `REPLAYS_GetLastRun()` | The run you last finished (a replay, see [Recording](../recording), with `.pb` and `.savedID`), or `null`. |
 | `REPLAYS_ShowList(key, level, context)` | Opens the list of a level's saved replays (or all of them, for a `null` key). |
 | `REPLAYS_WatchReplay(replay, context)` | Plays a replay: in its level, or loading it first. |
 | `REPLAYS_Watch(replay, context)` | Plays a replay of the level being played. |
@@ -82,3 +79,9 @@ For other mods:
 | `REPLAYS_GetTime()` | How far the replay playing is, in ms (the run's time), or `null` when none is. |
 | `REPLAYS_IsPanelShown()` | Whether the replay's panel is on screen (it hides with L). |
 | `REPLAYS_StopReplay()` | Stops it and gives you the player back. |
+
+**Giving up a run to watch a replay.** Opening a replay from the pause menu asks first: your progress on the current run will be lost. If you go on, that run is kept in Replays, tagged **Unfinished** (one a level: the latest). It plays up to where you gave up, and its panel says "(unfinished)". Going back to the win screen of your last run puts the level behind it where that run ended.
+
+The pause menu has the win screen's round play button too (up by the heart, when there's a run so far): it watches the run you're in the middle of, after asking, as Current run in Replays does.
+
+A community level's list of replays has those of its other versions too, tagged "Older version". Watching one (from anywhere) asks first: "Watch anyway" plays it on the version you have (the one you're in, the one whose popup you came from, or the downloaded one); it's marked "(older version)" while it plays, and may not play as it did.

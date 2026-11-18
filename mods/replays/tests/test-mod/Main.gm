@@ -1,0 +1,98 @@
+// Test only (see README.md here): saves a run of Hills n' Spills, watches it from the menu, goes back to the win screen, and visits the settings and campaign screens. Prints "GTEST: ..." lines.
+global GTEST = {
+    stage = "boot", ms = 0, lastTimer = null, spawned = false,
+    say = function(text) { print("GTEST: " + text); },
+    popup = function() { return GameSystem.getProcess("Platformer_PopupProcess"); },
+    press = function(i) { local p = this.popup(); if (?p && ?p.buttons[i]) { this.say("pressing popup button " + i); p.buttons[i].onButtonRelease(); } else { this.say("no popup button " + i); } },
+    region = function(name) { local mm = GameSystem.getProcess("Platformer_MainMenu5"); if (!?mm) { mm = GameSystem.getProcess("Platformer_MainMenu5PS3"); } if (!?mm) { this.say("no main menu"); return; } local r = mm[name]; mm.currentRegion = r; mm.callback_changeScreen(r); this.say("to region " + name + " (" + r + ")"); },
+    update = function(msElapsed) {
+        global SAVE_DATA;
+        global REPLAYS;
+        this.ms += msElapsed;
+        local proc = GameSystem.getProcess("Platformer_Main");
+        local t = GameSystem.getMSSincePlayStart();
+        if (this.stage == "boot") {
+            if (!?SAVE_DATA || this.ms < 3000 || GAMEUPDATEDATA.isSaveBusy()) { return false; }
+            SAVEDATAHELPER_SetLevelData({ mode = "play", recordName = "VicLand", trackName = "Hills n' Spills", playMode = "play",
+                baseFilename = "vic1_ver2", levelUnlocks = function() {}, leaderboardURL = "global/~campaign:vic1_ver2", campaign = true });
+            local p = GameSystem.startNewProcessList("Platformer_Main", true);
+            GameSystem.runProcess("ControllerConfig");
+            p.configure("Platformer/levels", "vic1_ver2", "play");
+            p.setFileArea(FILEHELPER_AREA_GAMEDATA);
+            this.stage = "run";
+            return false;
+        }
+        if (this.stage == "run") {
+            if (!?proc || proc.isLoadingLevel() || !?proc.player) { return false; }
+            if (?this.lastTimer && t < this.lastTimer) { this.spawned = true; }
+            this.lastTimer = t;
+            if (!this.spawned) { return false; }
+            if (t > 5000) { SYSTEMHELPER_NotifyEvent("Player_Win", proc.player.Entity); this.stage = "save"; this.ms = 0; }
+            return false;
+        }
+        if (this.stage == "save" && this.ms > 1500) {
+            RECORDING_SaveRun(RECORDING_GetLastRun());
+            this.stage = "tomenu"; this.ms = 0;
+            return false;
+        }
+        if (this.stage == "tomenu" && this.ms > 2000 && !GAMEUPDATEDATA.isSaveBusy()) {
+            GameSystem.startNewProcessList("Platformer_MenuLauncher");
+            this.stage = "menu"; this.ms = 0;
+            return false;
+        }
+        if (this.stage == "menu" && this.ms > 6000) {
+            REPLAYS_ShowList(null, null, {});
+            this.stage = "menulist"; this.ms = 0;
+            return false;
+        }
+        if (this.stage == "menulist" && this.ms > 1500) {
+            this.press(0);
+            this.stage = "loading"; this.ms = 0;
+            return false;
+        }
+        if (this.stage == "loading") {
+            local slot = MATH_INT(this.ms / 2000);
+            if (slot != this.lastSlot) { this.lastSlot = slot;
+                if (?proc) { this.say("loading: loadingLevel " + proc.isLoadingLevel() + " waiting " + proc.isLoadingOrWaiting() + " key " + RECORDING_GetCurrentKey() + " state " + proc.player.state.getState() + " t " + MATH_INT(t) + " pending " + ?REPLAYS.pendingWatch); } else { this.say("loading: no level"); } }
+            if (REPLAYS_IsReplaying()) { this.say("replay from the menu is playing; fromMenu " + REPLAYS.replay.context.fromMenu + " fresh " + REPLAYS.replay.context.fresh + " platform " + REPLAYS.replay.replay.platform); this.stage = "back"; this.ms = 0; }
+            if (this.ms > 40000) { this.say("never played from the menu; pending " + ?REPLAYS.pendingWatch); this.stage = "settings0"; this.ms = 0; }
+            return false;
+        }
+        if (this.stage == "back") {
+            if (this.ms > 400 && !?this.didPause && REPLAYS_IsReplaying()) { this.didPause = this.ms; REPLAYS.setPaused(true); this.say("paused " + REPLAYS.replay.paused + " t " + REPLAYS.replay.lastT); }
+            if (?this.didPause && ?REPLAYS.replay && !?this.didPlay) { local pp = REPLAYS.replay.player.PhysicsData.getPos(); this.say("shown time " + (REPLAYS.replay.lastT - REPLAYS.replay.tOffset) + " pos " + pp.x + "," + pp.y + " vel " + REPLAYS.replay.player.getVel().y + " play timer " + GameSystem.getMSSincePlayStart()); }
+            if (?this.didPause && !?this.didPlay && this.ms > this.didPause + 1500) { this.didPlay = true; this.say("still paused: t " + REPLAYS.replay.lastT + " shown " + REPLAYS.uiShown); REPLAYS.setPaused(false); }
+            if (?proc && ?proc.player && MATH_INT(this.ms / 1000) != this.lastW) { this.lastW = MATH_INT(this.ms / 1000);
+                local w = REPLAYS.playerOnScreen({ player = proc.player });
+                local p = proc.player.PhysicsData.getPos(); local d = CAMERAHELPER_GetDimsGivenZ(Video.getCameraPosZ());
+                this.say("where " + w.x + "," + w.y + " cellH " + w.cellH + " player " + p.x + "," + p.y + " cam " + Video.getCameraPosX() + "," + Video.getCameraPosY() + "," + Video.getCameraPosZ() + " dims " + d.x + "," + d.y + " SW " + SW); }
+            if (REPLAYS_IsReplaying() && REPLAYS.replay.finished && !?this.sawEnd) { this.sawEnd = this.ms; this.say("replay finished, still in the level: replaying " + REPLAYS_IsReplaying()); }
+            if (?this.sawEnd && this.ms > this.sawEnd + 3000 && REPLAYS_IsReplaying()) { this.say("pressing back (as from the win screen)"); REPLAYS.replay.context.fromMenu = false; REPLAYS.replay.context.fromWin = true; SAVEDATAHELPER_GetLevelData().trackName = "A Really Quite Long Level Name That Goes On"; REPLAYS.back(); this.stage = "win"; this.ms = 0; return false; }
+            if (!REPLAYS_IsReplaying()) { this.say("replay over; platform " + MODCORE_GetPlatform() + " (" + MODCORE_GetPlatformName(null) + "); level proc " + ?GameSystem.getProcess("Platformer_Main")); this.stage = "settings0"; this.ms = 0; }
+            if (this.ms > 20000) { this.say("replay never ended"); this.stage = "settings0"; this.ms = 0; }
+            return false;
+        }
+        if (this.stage == "win") {
+            if (MATH_INT(this.ms / 1000) != this.lastW) { this.lastW = MATH_INT(this.ms / 1000); local st = GameSystem.getProcess("Platformer_StatsProcess"); this.say("win screen " + ?GameSystem.getProcess("Platformer_WinScreenProcess") + " notes " + proc.getNumNotePlantsGot() + "/" + proc.getNumNotePlants() + " time " + st.Level.elapsedTime + " lastRun " + RECORDING_GetLastRun().notes + " " + RECORDING_GetLastRun().time); }
+            if (this.ms > 9000) { this.stage = "done"; }
+            return false;
+        }
+        if (this.stage == "settings0" && this.ms > 6000) {
+            this.region("CREDITS_REGION");
+            this.stage = "settings"; this.ms = 0;
+            return false;
+        }
+        if (this.stage == "settings" && this.ms > 4000) {
+            this.say("SHOT settings");
+            this.region("PLAY_REGION");
+            this.stage = "campaign"; this.ms = 0;
+            return false;
+        }
+        if (this.stage == "campaign" && this.ms > 6000) {
+            this.say("SHOT campaign");
+            this.stage = "done";
+        }
+        return false;
+    },
+};
+GAMEUPDATEDATA.registerAction(GTEST);

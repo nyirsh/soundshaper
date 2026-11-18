@@ -83,6 +83,34 @@ global REPLAYS_IsInLevel = function(key) {
         && RECORDING_GetCurrentKey() == key;
 };
 
+// The version of a community replay's level that it would be played on, when that's not the version it was recorded on (it's
+// from another one): the one being played (when it's the replay's level), the community popup's, or the downloaded one. Else null.
+global REPLAYS_PlayingVersion = function(replay, context) {
+    local where = replay.where;
+    if (!?where || !?where.levelID || !?where.versionID) {
+        return null;
+    }
+    local playing = null;
+    local data = SAVEDATAHELPER_GetLevelData();
+    local proc = GameSystem.getProcess("Platformer_Main");
+    if (?proc && ?proc.mode && (proc.mode == "play" || proc.mode == "playOnline") && ?data && ?data.levelID
+            && ("" + data.levelID) == where.levelID && ?data.versionID) {
+        playing = "" + data.versionID;
+    } else if (?context.community && ?context.community.levelVersionID && ?context.community.levelID
+            && ("" + context.community.levelID) == where.levelID) {
+        playing = "" + context.community.levelVersionID;
+    } else {
+        local entry = OFFLINETOCHELPER_GetEntryFromLevelID(where.levelID);
+        if (?entry && ?entry.version) {
+            playing = "" + entry.version;
+        }
+    }
+    if (?playing && playing != "" + where.versionID) {
+        return playing;
+    }
+    return null;
+};
+
 // Plays a replay: in the level, if it's being played (closing the pause menu, if it's up); or loads its level, then
 // plays it. context: { community } (the community level popup it was opened from, to play it by). False when it can't
 // (its level can't be loaded from here: it says so).
@@ -91,8 +119,63 @@ global REPLAYS_WatchReplay = function(replay, context) {
     if (!?context) {
         context = {};
     }
+    // a replay of another version of its (community) level than the one that would play it: it asks first, then plays it on that
+    if (!?context.versionAsked) {
+        local playing = REPLAYS_PlayingVersion(replay, context);
+        if (?playing) {
+            local copy = {};
+            foreach (k and v in replay) {
+                copy[k] = v;
+            }
+            copy.where = {};
+            foreach (k and v in replay.where) {
+                copy.where[k] = v;
+            }
+            copy.where.versionID = playing;
+            copy.key = "c:" + playing;
+            copy.olderVersion = true;
+            REPLAYS_Popup("Older version", {
+                { type = "text", text = "This replay was recorded on an older version of " + replay.level
+                    + ". The level may have changed since, so it may not play as it did, and the player can end up anywhere." },
+            }, {
+                { button = JOYSTICK0_ACCEPT, text = "Watch anyway", execute = function() {
+                    this.context.versionAsked = true;
+                    REPLAYS_WatchReplay(this.copy, this.context);
+                }, copy = copy, context = context },
+                { button = JOYSTICK0_CANCEL, text = "Cancel" },
+            }, SW * 4.0 * 9.0);
+            return true;
+        }
+    }
     if (REPLAYS_IsInLevel(replay.key)) {
         local pause = GameSystem.getProcess("Platformer_PauseProcess");
+        // from the pause menu, the run you're in the middle of is given up: it asks, and keeps it, unfinished
+        if (?pause && !REPLAYS.replay && !?GameSystem.getProcess("Platformer_WinScreenProcess") && !?context.confirmed) {
+            local run = RECORDING_SnapshotRun();
+            if (?run) {
+                local text = "Your progress on the current run will be lost. It's kept in Replays, as unfinished.";
+                if (?replay.currentRun && replay.currentRun) {
+                    text = "Your progress on the current run will be lost. You can watch its replay, and save it when you go back.";
+                }
+                REPLAYS_Popup("Watch replay", {
+                    { type = "text", text = text },
+                }, {
+                    { button = JOYSTICK0_ACCEPT, text = "Watch", execute = function() {
+                        global REPLAYS;
+                        this.context.confirmed = true;
+                        local toWatch = this.replay;
+                        if (?toWatch.currentRun && toWatch.currentRun) {
+                            toWatch = this.run; // the current run itself, not saved: going back asks about that
+                        } else {
+                            RECORDING_KeepUnfinished(this.run);
+                        }
+                        REPLAYS_WatchReplay(toWatch, this.context);
+                    }, run = run, replay = replay, context = context },
+                    { button = JOYSTICK0_CANCEL, text = "Cancel" },
+                }, SW * 4.0 * 8.0);
+                return true;
+            }
+        }
         if (?pause) {
             pause.exiting = true;
             pause.gameProcess.setGlobalVolume(1);
@@ -294,7 +377,7 @@ global REPLAYS_LoadLevel = function(replay) {
 // Its popup: what it was, and Watch, Save, All replays (of the level) and Back. context: { winScreen }
 global REPLAYS_ShowRunPopup = function(replay, context) {
     global REPLAYS;
-    local lines = replay.level + "^" + REPLAYS_RunText(replay) + "^Played " + REPLAYS_FormatDate(replay.date);
+    local lines = replay.level + "^" + REPLAYS_RunText(replay) + "^Played " + RECORDING_FormatDate(replay.date);
     if (?replay.pb && replay.pb) {
         lines = lines + "^A new best!";
     } else if (?replay.prevBest) {
@@ -313,11 +396,11 @@ global REPLAYS_ShowRunPopup = function(replay, context) {
         }, replay = replay },
         { button = JOYSTICK0_SQUARE, text = "Save", disabled = ?replay.savedID, execute = function() {
             global REPLAYS;
-            REPLAYS.saveReplay(this.replay);
+            RECORDING_SaveRun(this.replay);
             REPLAYS_ShowRunPopup(this.replay, this.context); // again, saying so
         }, replay = replay, context = context },
         { button = JOYSTICK0_TRIANGLE, text = "All replays", execute = function() {
-            REPLAYS_ShowList(this.replay.key, this.replay.level, {});
+            REPLAYS_ShowList(this.replay.key, this.replay.level, { levelID = this.replay.where.levelID });
         }, replay = replay },
         { button = JOYSTICK0_CANCEL, text = "Back" },
     });
@@ -327,7 +410,7 @@ global REPLAYS_ShowRunPopup = function(replay, context) {
 // A list of saved replays
 
 // The list, drawn in a popup's body: up and down choose one
-global REPLAYS_ListBody = function(entries, showLevel) {
+global REPLAYS_ListBody = function(entries, showLevel, key) {
     local ROWS = 6;
     local ROW_H = SW * 2.4;
     local n = tableCount(entries);
@@ -341,8 +424,10 @@ global REPLAYS_ListBody = function(entries, showLevel) {
         rows = ROWS,
         rowH = ROW_H,
         showLevel = showLevel,
+        key = key,               // the level's: replays of another version of it are tagged
         width = REPLAYS_POPUP_W - SW * 2.0,
         rowShape = VIDEOHELPER_DrawFilledRoundedRectCentered(null, 0, 0, 0, REPLAYS_POPUP_W - SW * 2.0, ROW_H * 0.9, 0.15),
+        lineShape = VIDEOHELPER_DrawFilledRoundedRectCentered(null, 0, 0, 0, REPLAYS_POPUP_W - SW * 3.0, SW * 0.12, 0.5),
 
         selected = function() {
             if (this.n == 0) {
@@ -430,8 +515,42 @@ global REPLAYS_ListBody = function(entries, showLevel) {
                     drawList.printUntranslated(left + this.width * 0.2, right, cy - text / 3.0, 0,
                         e.notes + " notes   " + who, text, TEXTALIGN_LEFT);
                 }
-                drawList.printUntranslated(left, right, cy - text / 3.0, 0, REPLAYS_FormatDate(e.date), text,
-                    TEXTALIGN_RIGHT);
+                local tag = "";
+                if (?e.unfinished && e.unfinished) {
+                    tag = "Unfinished";
+                }
+                if (?this.key && ?e.key && e.key != this.key) {
+                    if (tag != "") {
+                        tag = tag + ", ";
+                    }
+                    tag = tag + "Older version";
+                }
+                if (tag != "") {
+                    local tagX = left + this.width * 0.5;
+                    if (this.showLevel) {
+                        tagX = left + this.width * 0.68;
+                    }
+                    FONTHELPER_SetBoldSmallFont(drawList);
+                    drawList.setColour("cory_orange");
+                    drawList.printUntranslated(tagX, right, cy - text / 3.0, 0, tag, text, TEXTALIGN_LEFT);
+                    FONTHELPER_SetNormalSmallFont(drawList);
+                    drawList.setColour("cory_brown");
+                }
+                if (?e.current && e.current) {
+                    drawList.printUntranslated(left, right, cy - text / 3.0, 0, "Current run", text, TEXTALIGN_RIGHT);
+                    // a line between it and the saved ones
+                    if (i + 1 < this.n && r + 1 < this.rows) {
+                        drawList.pushMatrix();
+                        drawList.translate(0, cy - this.rowH / 2.0);
+                        drawList.setColour("cory_brown", 0.5);
+                        drawList.drawShape(this.lineShape);
+                        drawList.popMatrix();
+                        drawList.setColour("cory_brown");
+                    }
+                } else {
+                    drawList.printUntranslated(left, right, cy - text / 3.0, 0, RECORDING_FormatDate(e.date), text,
+                        TEXTALIGN_RIGHT);
+                }
             }
             // more above, more below
             FONTHELPER_SetNormalSmallFont(drawList);
@@ -452,8 +571,33 @@ global REPLAYS_ShowList = function(key, level, context) {
     if (!?context) {
         context = {};
     }
-    local entries = REPLAYS.listReplays(key);
-    local body = REPLAYS_ListBody(entries, !?key);
+    // a community level's replays of its other versions too (watching one asks: it's played on the version you have)
+    local levelID = context.levelID;
+    if (!?levelID && ?key && REPLAYS_IsInLevel(key)) {
+        local data = SAVEDATAHELPER_GetLevelData();
+        if (?data && ?data.levelID) {
+            levelID = "" + data.levelID;
+        }
+    }
+    local entries = RECORDING_ListRuns(key, levelID);
+    // from the pause menu: the run you're in the middle of, at the top (it's kept, unfinished, if you watch one)
+    if (?key && REPLAYS_IsInLevel(key) && ?GameSystem.getProcess("Platformer_PauseProcess") && !REPLAYS.replay) {
+        local run = RECORDING_SnapshotRun();
+        if (?run) {
+            run.currentRun = true;
+            local all = {};
+            all[0] = {
+                id = -1, current = true, run = run, key = run.key, level = run.level, time = run.time, notes = run.notes,
+                totalNotes = run.totalNotes, deaths = run.deaths, date = run.date, player = run.player, unfinished = true,
+            };
+            local n = tableCount(entries);
+            for (i = 0; i < n; i += 1) {
+                all[i + 1] = entries[i];
+            }
+            entries = all;
+        }
+    }
+    local body = REPLAYS_ListBody(entries, !?key, key);
     local title = "Replays";
     if (?level) {
         title = "Replays: " + level;
@@ -466,15 +610,20 @@ global REPLAYS_ShowList = function(key, level, context) {
             if (!?e) {
                 return;
             }
-            local replay = REPLAYS.loadReplay(e);
+            local replay = null;
+            if (?e.current && e.current) {
+                replay = e.run;
+            } else {
+                replay = RECORDING_LoadRun(e);
+            }
             if (?replay) {
                 REPLAYS_WatchReplay(replay, this.context);
             }
         }, body = body, context = context },
         { button = JOYSTICK0_TRIANGLE, text = "Delete", disabled = empty, execute = function() {
             local e = this.body.selected();
-            if (!?e) {
-                return;
+            if (!?e || (?e.current && e.current)) {
+                return; // the current run isn't saved
             }
             REPLAYS_ConfirmDelete(e.id, e.level, {
                 key = this.key, level = this.level, context = this.context,
@@ -556,10 +705,30 @@ global REPLAYS_SetupPauseMenu = function(pause) {
         if (?levelData && ?levelData.trackName) {
             level = "" + levelData.trackName;
         }
-        REPLAYS_ShowList(this.key, level, {});
+        local context = {};
+        local data = SAVEDATAHELPER_GetLevelData();
+        if (?data && ?data.levelID) {
+            context.levelID = "" + data.levelID;
+        }
+        REPLAYS_ShowList(this.key, level, context);
         return true;
     };
     pause.replaysButton = button;
+
+    // and the win screen's play button, for the run you're in the middle of (what's asked first is in REPLAYS_WatchReplay)
+    local current = null;
+    if (?RECORDING_SnapshotRun) {
+        current = RECORDING_SnapshotRun();
+    }
+    if (?current) {
+        REPLAYS_AddPlayButton(pause, function() {
+            local run = RECORDING_SnapshotRun();
+            if (?run) {
+                run.currentRun = true;
+                REPLAYS_WatchReplay(run, {});
+            }
+        });
+    }
 
     pause.retryButton.right = button;
     button.left = pause.retryButton;
@@ -702,13 +871,9 @@ global REPLAYS_WinDrawTitle = function(drawList) {
     drawList.popMatrix();
 };
 
-global REPLAYS_SetupWinScreen = function(win) {
-    global REPLAYS;
-    local run = REPLAYS.lastRun;
-    if (?REPLAYS.replay || !?run || run.key != RECORDING_GetCurrentKey() || !?win.acceptButton
-            || !?win.retryButton) {
-        return; // a replay's end, or not a run that was recorded
-    }
+// A round play button up by the heart (a community level's), as the heart's is, on the win screen and the pause menu: onPlay
+// is called when it's pressed (with the button as this). Returns the button, with where it is { cx, size }.
+global REPLAYS_AddPlayButton = function(win, onPlay) {
     // up by the heart (a community level's), as big and drawn as it is, left of it and the flag; where the heart
     // would be, without them
     local size = win.SIDE_MARGIN;
@@ -732,12 +897,13 @@ global REPLAYS_SetupWinScreen = function(win) {
     local button = win.addButton(cx, cy, size, size, null);
     button.shape = VIDEOHELPER_DrawFilledRoundedRectCentered(null, 0, 0, 0, size, size, 0.2);
     button.shadow = QUADSHADOWED(size, size);
-    button.run = run;
+    button.onPlay = onPlay;
     button.onButtonRelease = function() {
-        if (this.isDisabled() || ?this.parent.exitData) {
+        if (this.isDisabled() || ?this.parent.exitData || (?this.parent.exiting && this.parent.exiting)
+                || (?this.parent.isExiting && this.parent.isExiting())) {
             return false;
         }
-        REPLAYS_ShowRunPopup(this.run, { winScreen = this.parent });
+        this.onPlay();
         return true;
     };
     button.drawLabel = function(drawList) {
@@ -766,13 +932,6 @@ global REPLAYS_SetupWinScreen = function(win) {
         drawList.drawShape(REPLAYS_PlayShape);
         drawList.popMatrix();
     };
-    win.replaysButton = button;
-    // the level's name (and who made it) stop short of it: a long name goes on to a second line
-    win.replaysTextRight = cx - size / 2.0 - SW * 0.8;
-    if (?win.popup) {
-        win.popup.drawTitle = REPLAYS_WinDrawTitle;
-    }
-
     // with the buttons around it
     local below = win.acceptButton;
     if (?win.leaderboardButton) {
@@ -794,29 +953,54 @@ global REPLAYS_SetupWinScreen = function(win) {
         }
     }
 
+    return { button = button, cx = cx, size = size };
+};
+
+global REPLAYS_SetupWinScreen = function(win) {
+    global REPLAYS;
+    local run = RECORDING_GetLastRun();
+    if (?REPLAYS.replay || !?run || run.key != RECORDING_GetCurrentKey() || !?win.acceptButton
+            || !?win.retryButton) {
+        return; // a replay's end, or not a run that was recorded
+    }
+    local added = REPLAYS_AddPlayButton(win, function() {
+        global REPLAYS;
+        REPLAYS_ShowRunPopup(RECORDING_GetLastRun(), { winScreen = this.parent });
+    });
+    local button = added.button;
+    local cx = added.cx;
+    local size = added.size;
+    win.replaysButton = button;
+    // the level's name (and who made it) stop short of it: a long name goes on to a second line
+    win.replaysTextRight = cx - size / 2.0 - SW * 0.8;
+    if (?win.popup) {
+        win.popup.drawTitle = REPLAYS_WinDrawTitle;
+    }
+
     // OK and Retry: a new best that isn't saved is lost with them, so they ask first
     foreach (b in { win.acceptButton, win.retryButton }) {
         b.replaysOnButtonRelease = b.onButtonRelease;
         b.onButtonRelease = function() {
             global REPLAYS;
-            if (this.isDisabled() || ?this.parent.exitData || !REPLAYS.isUnsavedBest()) {
+            if (this.isDisabled() || ?this.parent.exitData || !RECORDING_IsUnsavedBest()) {
                 return this.replaysOnButtonRelease();
             }
             if (?GameSystem.getProcess("Platformer_PopupProcess")) {
                 return false;
             }
             REPLAYS_Popup("Your best run", {
-                { type = "text", text = "This is your best run of " + REPLAYS.lastRun.level
+                { type = "text", text = "This is your best run of " + RECORDING_GetLastRun().level
                     + ", and its replay isn't saved. Leave without saving it?" },
             }, {
                 { button = JOYSTICK0_SQUARE, text = "Save", execute = function() {
                     global REPLAYS;
-                    REPLAYS.saveReplay(REPLAYS.lastRun);
+                    RECORDING_SaveRun(RECORDING_GetLastRun());
                     this.b.replaysOnButtonRelease();
                 }, b = this },
                 { button = JOYSTICK0_ACCEPT, text = "Don't save", execute = function() {
                     global REPLAYS;
-                    REPLAYS.lastRun.pb = false; // asked
+                    local lastRun = RECORDING_GetLastRun();
+                    lastRun.pb = false; // asked
                     this.b.replaysOnButtonRelease();
                 }, b = this },
                 { button = JOYSTICK0_CANCEL, text = "Back" },
@@ -909,6 +1093,9 @@ global REPLAYS_SetupCommunityPopup = function(popup) {
             return;
         }
         local context = {};
+        if (?this.parent.levelID) {
+            context.levelID = "" + this.parent.levelID;
+        }
         if (?this.parent.playButton) {
             context.community = this.parent; // watched by playing the level as Play does
         }
@@ -957,7 +1144,10 @@ global REPLAYS_SetupCampaignPanel = function(panel, cx, cy, w, h) {
         drawList.translate(this.cx, this.cy, z + ZINCER);
         drawList.setColour("cory_brown");
         FONTHELPER_SetNormalSmallFont(drawList);
-        drawList.print(0, -SW * 1.2 / 3.0, 0, { "%1 %2", "{R1}", "Replays" }, SW * 1.2, TEXTALIGN_CENTER);
+        // the key shown as the leaderboard's Next button shows it (the game's own, for the platform)
+        global KeyToStringMap;
+        drawList.print(0, -SW * 1.2 / 3.0, 0, { "%1 %2", KeyToStringMap[JOYSTICK0_R1], "Replays" }, SW * 1.2,
+            TEXTALIGN_CENTER);
         drawList.popMatrix();
     };
     panel.replaysButton = button;

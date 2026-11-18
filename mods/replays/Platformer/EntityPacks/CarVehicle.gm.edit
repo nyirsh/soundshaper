@@ -1,0 +1,53 @@
+# replays: a replay plays the car with the run's R1, L1 and Square (rotating in the air, accelerating by button, boosting),
+# which REPLAYS_IsKeyPressed gives (the real controller's when no replay plays). The game's Input can't be changed.
+
+@@ find any-indent
+if(Input.isKeyPressed(parent.cwRotateButton)||Input.isKeyPressed(parent.cwRotateKeyboardButton)){
+@@ replace
+if(REPLAYS_IsKeyPressed(parent.cwRotateButton)||REPLAYS_IsKeyPressed(parent.cwRotateKeyboardButton)){ // replays
+@@ end
+
+@@ find any-indent
+if(Input.isKeyPressed(parent.ccwRotateButton)||Input.isKeyPressed(parent.ccwRotateKeyboardButton)){
+@@ replace
+if(REPLAYS_IsKeyPressed(parent.ccwRotateButton)||REPLAYS_IsKeyPressed(parent.ccwRotateKeyboardButton)){ // replays
+@@ end
+
+@@ find any-indent
+if(Input.isKeyPressed(parent.rightAccelerateButton) && Input.isKeyPressed(parent.leftAccelerateButton)){
+@@ replace
+if(REPLAYS_IsKeyPressed(parent.rightAccelerateButton) && REPLAYS_IsKeyPressed(parent.leftAccelerateButton)){ // replays
+@@ end
+
+@@ find any-indent
+else if(Input.isKeyPressed(parent.rightAccelerateButton)){
+@@ replace
+else if(REPLAYS_IsKeyPressed(parent.rightAccelerateButton)){ // replays
+@@ end
+
+@@ find any-indent
+else if(Input.isKeyPressed(parent.leftAccelerateButton)){
+@@ replace
+else if(REPLAYS_IsKeyPressed(parent.leftAccelerateButton)){ // replays
+@@ end
+
+@@ find any-indent
+(Input.isKeyPressed(this.boostButton) || Input.isKeyPressed(this.boostKeyboardButton))
+@@ replace
+(REPLAYS_IsKeyPressed(this.boostButton) || REPLAYS_IsKeyPressed(this.boostKeyboardButton)) // replays
+@@ end
+
+
+# replays: a car doesn't explode in a replay (it may land differently from the run's) unless the run's car did: REPLAYS_KillAllowed
+# is true then, when the replay makes it (the run's EXPLODE event), and always outside replays
+@@ find any-indent
+parent.killPlayer(parent.Entity,null,null,false);//We are upside down and the player is inside, kill him
+@@ replace
+if (REPLAYS_KillAllowed()) { parent.killPlayer(parent.Entity,null,null,false); } // replays
+@@ end
+
+@@ find any-indent
+if(who.getStyle() == FIRE_GROUNDSTYLEID){
+@@ replace
+if(who.getStyle() == FIRE_GROUNDSTYLEID && REPLAYS_KillAllowed()){ // replays
+@@ end
