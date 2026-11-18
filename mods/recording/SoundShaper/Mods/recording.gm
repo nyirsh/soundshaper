@@ -1,0 +1,1023 @@
+// SoundShaper recording: a library that records each run of a level you play, for other mods to keep, show
+// as a ghost or play back as a replay (replays saves your best ones). See this mod's README.md.
+//
+// What a run is: from the play timer starting (spawning, or restarting the level) until you win. Only the player is
+// recorded, not the level: where it is, 20 times a second, and whether it is dead, sticky, in a vehicle or has won. A
+// position is a step from the one before, in 1/16 of a grid cell, one character for x and one for y (two for a sample,
+// so a minute is 2.4 KB), in a string, built up in pieces of 512 characters, so recording takes no more memory than the
+// run's own string. Between the samples are events, at the frame they happened: each note you get or lose (dying
+// before a checkpoint), and where the music is every 32 steps. See RECORDING_Encoder for the format.
+//
+// The level itself isn't recorded, as it can't be played again the same way: restarting a level doesn't restart its
+// music (most things move to it), much of it is random, and the physics goes by each frame's time. What a replay needs
+// to set the level up as it was is where the music was when the run started (a replay's "music"), and the sync events.
+//
+// Loaded by mod-core (SoundShaper/Mods/<id>.gm), once the game is set up.
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The format
+
+global RECORDING_VERSION = 1;               // a replay's "v"
+global RECORDING_SAMPLE_MS = 50;            // a sample every 50 ms of the play timer
+global RECORDING_UNITS_PER_SW = 16;         // positions are in 1/16 of a grid cell (SW)
+global RECORDING_SMALL = 30;                // a small sample's steps are -30..30: characters 0..60
+global RECORDING_TOKEN_BIG = 61;            // a big sample: 3 characters for x's step, 3 for y's
+global RECORDING_TOKEN_FLAGS = 62;          // the flags change: the next character is the new flags
+global RECORDING_TOKEN_EVENT = 63;          // an event: its type, ms after the sample before it, and a value in 2
+global RECORDING_BIG_OFFSET = 131072;       // a big step is -131072..131071, stored as 0..262143 (18 bits)
+
+global RECORDING_EVENT_NOTE_GOT = 0;        // you got a note: its index in the level's notes (Platformer_Main.notePlants)
+global RECORDING_EVENT_NOTE_LOST = 1;       // a note you had is back in the level (you died before a checkpoint)
+global RECORDING_EVENT_MUSIC = 2;           // the music reached that step (Platformer_Main.stepForever, the steps since
+                                         // the level started, modulo 4096)
+global RECORDING_EVENT_INPUT = 3;           // what you're pressing changed: RECORDING_PackInput's value
+global RECORDING_EVENT_STICK = 4;           // where the player is on what it's stuck to changed: RECORDING_PackStick's value
+global RECORDING_STICK_NONE = 4095;         // ...and this when it's stuck to nothing
+global RECORDING_EVENT_FPS = 5;             // the frame rate changed: frames a second, over the last half second (runs
+                                         // before RECORDING_EVENT_FRAME have this)
+global RECORDING_EVENT_FRAME = 6;           // the frame rate of the slowest frame of the last 200 ms changed (rounded: to the
+                                         // nearest 5 above 10): a dropped frame shows, which an average over a longer time hides
+global RECORDING_STICK_UNITS_PER_SW = 8;    // ...in 1/8 of a cell, -32..31 each way
+global RECORDING_MUSIC_SYNC_STEPS = 32;     // a music event each time stepForever is a multiple of this
+global RECORDING_ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-_"; // safe in JSON and URLs
+
+global RECORDING_FLAG_DEAD = 1;
+global RECORDING_FLAG_STICKY = 2;           // the player's spikes are out (not holding the button that turns them off)
+global RECORDING_FLAG_WON = 4;
+global RECORDING_FLAG_VEHICLE = 8;          // in a vehicle (the player is hidden in it)
+global RECORDING_FLAG_CONTROLLED = 16;      // something has the player (a pipe, an elevator, a vehicle): it moves it
+
+global RECORDING_MAX_MS = 20 * 60 * 1000;   // a run longer than this stops being recorded (and is not kept)
+global RECORDING_CHUNK = 512;               // characters per piece of a recording's string, while it is recorded
+global RECORDING_SNAP_SW = 4;               // moving farther than this many cells in a frame is a teleport (a respawn)
+global RECORDING_FPS_MS = 500;              // the frame rate is measured over this long
+global RECORDING_FPS_CHANGE = 2;            // and recorded when it's changed by this much
+global RECORDING_FRAME_BUCKET_MS = 50;      // the slowest frame is looked for in buckets of this long...
+global RECORDING_FRAME_BUCKETS = 4;         // ...and over this many of the last ones
+
+// The frame rate, measured over RECORDING_FPS_MS: add() each frame's time, and fps is frames a second (or null at first)
+global RECORDING_FpsMeter = function() {
+    return {
+        ms = 0,
+        frames = 0,
+        fps = null,
+        // true when fps was measured again
+        add = function(msElapsed) {
+            this.ms += msElapsed;
+            this.frames += 1;
+            if (this.ms < RECORDING_FPS_MS) {
+                return false;
+            }
+            this.fps = RECORDING_Round(this.frames * 1000.0 / this.ms);
+            this.ms = 0;
+            this.frames = 0;
+            return true;
+        },
+    };
+};
+
+global RECORDING_ENC;                       // value (0..63) -> its character
+global RECORDING_DEC;                       // character code -> value
+if (!?RECORDING_ENC) {
+    RECORDING_ENC = {};
+    RECORDING_DEC = {};
+    for (i = 0; i < 64; i += 1) {
+        RECORDING_ENC[i] = RECORDING_ALPHABET.Mid(i, 1);
+        RECORDING_DEC[RECORDING_ALPHABET.GetAt(i)] = i;
+    }
+}
+
+// What you're pressing, as an event's value (10 bits): the direction you're pushing (the player's logicalDir, in 32
+// steps around), how far (its dirPerc, 0 to 1 in sevenths), jump and stick. Only these reach the player: the stick
+// button is read as it's held, jump as it's pressed and released too.
+global RECORDING_PackInput = function(dir, perc, jump, stick) {
+    local p = RECORDING_Round(perc * 7.0);
+    if (p < 0) {
+        p = 0;
+    } else if (p > 7) {
+        p = 7;
+    }
+    local a = 0;
+    if (p > 0 && ?dir) {
+        a = RECORDING_Round(MATHUTIL_GetAngleRad(dir) / TWOPI * 32.0) % 32;
+        if (a < 0) {
+            a += 32;
+        }
+    }
+    local v = a * 32 + p * 4;
+    if (jump) {
+        v += 2;
+    }
+    if (stick) {
+        v += 1;
+    }
+    return v;
+};
+
+// An input event's value back: { dir (a vector2D, length 1, or 0 when not pushing), perc, jump, stick }
+global RECORDING_UnpackInput = function(v) {
+    local p = (v / 4) % 8;
+    local dir = vector2D(0.0, 0.0);
+    if (p > 0) {
+        dir = vector2D((v / 32) * TWOPI / 32.0);
+    }
+    return {
+        dir = dir,
+        perc = p / 7.0,
+        jump = (v & 2) != 0,
+        stick = (v & 1) != 0,
+    };
+};
+
+// The physics body the player is stuck to (hanging on with its spikes: what moves it when that moves), or null
+global RECORDING_GetStickBody = function(player) {
+    if (!?player.HANG_STATEID || player.state.getState() != player.HANG_STATEID) {
+        return null;
+    }
+    local sd = player.state.stateData[player.HANG_STATEID];
+    if (!?sd || !?sd.anchorBodyID) {
+        return null;
+    }
+    return PHYSICSBODY_GetBodyByID(sd.anchorBodyID);
+};
+
+// Where the player is from the body it's stuck to (world units), as a stick event's value. RECORDING_STICK_NONE for null,
+// and for a big body (4 cells or more from its middle, such as a ground's): it doesn't move, or not so it matters.
+global RECORDING_PackStick = function(dx, dy) {
+    if (!?dx) {
+        return RECORDING_STICK_NONE;
+    }
+    local u = SW / RECORDING_STICK_UNITS_PER_SW;
+    local x = RECORDING_Round(dx / u);
+    local y = RECORDING_Round(dy / u);
+    if (x < -32 || x > 31 || y < -32 || y > 30) { // (31, 31 would be RECORDING_STICK_NONE)
+        return RECORDING_STICK_NONE;
+    }
+    return (x + 32) * 64 + (y + 32);
+};
+
+// A stick event's value back: where the player was from what it was stuck to (a vector2D, world units), or null
+global RECORDING_UnpackStick = function(v) {
+    if (v == RECORDING_STICK_NONE) {
+        return null;
+    }
+    local u = SW / RECORDING_STICK_UNITS_PER_SW;
+    return vector2D(((v / 64) - 32) * u, ((v % 64) - 32) * u);
+};
+
+// The nearest whole number
+global RECORDING_Round = function(v) {
+    if (v >= 0) {
+        return MATH_INT(v + 0.5);
+    }
+    return -MATH_INT(0.5 - v);
+};
+
+// A big step (-131072..131071) as 3 characters
+global RECORDING_EncodeBig = function(d) {
+    global RECORDING_ENC;
+    local v = d + RECORDING_BIG_OFFSET;
+    if (v < 0) {
+        v = 0;
+    } else if (v > 262143) {
+        v = 262143;
+    }
+    return RECORDING_ENC[(v / 4096) % 64] + RECORDING_ENC[(v / 64) % 64] + RECORDING_ENC[v % 64];
+};
+
+// Joins a table of strings (from 0, n of them) two by two, so each character is copied only a few times. The table is
+// used up.
+global RECORDING_Join = function(parts, n) {
+    if (n <= 0) {
+        return "";
+    }
+    while (n > 1) {
+        local m = 0;
+        for (i = 0; i < n; i += 2) {
+            if (i + 1 < n) {
+                parts[m] = parts[i] + parts[i + 1];
+            } else {
+                parts[m] = parts[i];
+            }
+            m += 1;
+        }
+        for (i = m; i < n; i += 1) {
+            parts[i] = null;
+        }
+        n = m;
+    }
+    return parts[0];
+};
+
+// A recording: give it each frame's play time (ms), world position and flags with frame(), and it keeps a sample every
+// RECORDING_SAMPLE_MS of play time, at the position the player was at then (between the frames around it), as a step from
+// the sample before:
+//
+//   0..60 then 0..60   a small sample: x's step is the first minus 30, y's the second minus 30
+//   61 then 6          a big sample: x's step in 3 characters, then y's, each 18 bits (big end first) minus 131072
+//   62 then 1          the flags change to that character's value, for the samples after it
+//   63 then 4          an event (RECORDING_EVENT_*): its type; when, in ms after the sample before it (0..63); and its
+//                      value, 12 bits (big end first)
+//
+// The first sample's step is from the replay's x and y, so it is 0, 0 ("UU"). Each character is one of
+// RECORDING_ALPHABET's, its value its place in it.
+global RECORDING_Encoder = function() {
+    return {
+        started = false,
+        finished = false,
+        tooLong = false,
+        n = 0,                // samples so far
+        nextT = 0,            // the play time of the next sample
+        chunks = {},          // the string so far, in pieces
+        nchunks = 0,
+        buf = "",             // the piece being built
+        x0 = 0, y0 = 0, f0 = 0,
+        lx = 0, ly = 0,       // the last sample's position, in units
+        flags = 0,            // the last sample's flags
+        pt = 0, px = 0, py = 0, pf = 0, // the last frame
+        evq = {},             // events not written yet: they go after the sample before them
+        evHead = 0,
+        evTail = 0,
+
+        put = function(s) {
+            this.buf = this.buf + s;
+            if (this.buf.Length() >= RECORDING_CHUNK) {
+                this.chunks[this.nchunks] = this.buf;
+                this.nchunks += 1;
+                this.buf = "";
+            }
+        },
+
+        // An event (RECORDING_EVENT_*) at that play time, with a value of 0..4095. Give it after that frame's frame().
+        event = function(t, type, value) {
+            if (this.finished || this.tooLong) {
+                return;
+            }
+            this.evq[this.evTail] = { t = t, type = type, value = value };
+            this.evTail += 1;
+        },
+
+        // Writes the events from before that play time (all of them for null)
+        writeEvents = function(before) {
+            global RECORDING_ENC;
+            if (this.n == 0) {
+                return;
+            }
+            local last = (this.n - 1) * RECORDING_SAMPLE_MS;
+            while (this.evHead < this.evTail) {
+                local e = this.evq[this.evHead];
+                if (?before && e.t >= before) {
+                    break;
+                }
+                local ofs = MATH_INT(e.t) - last;
+                if (ofs < 0) {
+                    ofs = 0;
+                } else if (ofs > 63) {
+                    ofs = 63;
+                }
+                local v = MATH_INT(e.value) % 4096;
+                if (v < 0) {
+                    v = 0;
+                }
+                this.put(RECORDING_ENC[RECORDING_TOKEN_EVENT] + RECORDING_ENC[e.type % 64] + RECORDING_ENC[ofs] + RECORDING_ENC[v / 64]
+                    + RECORDING_ENC[v % 64]);
+                this.evq[this.evHead] = null;
+                this.evHead += 1;
+            }
+        },
+
+        // A sample at that world position
+        emit = function(x, y, flags) {
+            global RECORDING_ENC;
+            local u = SW / RECORDING_UNITS_PER_SW;
+            local qx = RECORDING_Round(x / u);
+            local qy = RECORDING_Round(y / u);
+            local s = "";
+            if (flags != this.flags) {
+                s = RECORDING_ENC[RECORDING_TOKEN_FLAGS] + RECORDING_ENC[flags % 64];
+                this.flags = flags;
+            }
+            local dx = qx - this.lx;
+            local dy = qy - this.ly;
+            if (dx >= -RECORDING_SMALL && dx <= RECORDING_SMALL && dy >= -RECORDING_SMALL && dy <= RECORDING_SMALL) {
+                s = s + RECORDING_ENC[dx + RECORDING_SMALL] + RECORDING_ENC[dy + RECORDING_SMALL];
+            } else {
+                s = s + RECORDING_ENC[RECORDING_TOKEN_BIG] + RECORDING_EncodeBig(dx) + RECORDING_EncodeBig(dy);
+            }
+            this.lx = qx;
+            this.ly = qy;
+            this.n += 1;
+            this.put(s);
+        },
+
+        // This frame: the play time (ms), the player's world position and its flags
+        frame = function(t, x, y, flags) {
+            if (this.finished || this.tooLong) {
+                return;
+            }
+            if (!this.started) {
+                local u = SW / RECORDING_UNITS_PER_SW;
+                this.started = true;
+                this.x0 = RECORDING_Round(x / u);
+                this.y0 = RECORDING_Round(y / u);
+                this.lx = this.x0;
+                this.ly = this.y0;
+                this.f0 = flags;
+                this.flags = flags;
+                this.pt = t;
+                this.px = x;
+                this.py = y;
+                this.pf = flags;
+            }
+            local far = SW * RECORDING_SNAP_SW;
+            local mx = x - this.px;
+            local my = y - this.py;
+            // a teleport (a respawn) happened at this frame: the samples before it are where it was
+            local snap = t <= this.pt || mx > far || mx < -far || my > far || my < -far;
+            while (this.nextT <= t) {
+                if (this.nextT > RECORDING_MAX_MS) {
+                    this.tooLong = true;
+                    this.chunks = null; // not kept: give its memory back now
+                    this.buf = "";
+                    this.evq = {};
+                    break;
+                }
+                this.writeEvents(this.nextT);
+                if (this.nextT >= t) {
+                    this.emit(x, y, flags);
+                } else if (snap) {
+                    this.emit(this.px, this.py, this.pf);
+                } else {
+                    local a = (1.0 * (this.nextT - this.pt)) / (t - this.pt);
+                    local f = this.pf;
+                    if (a >= 0.5) {
+                        f = flags;
+                    }
+                    this.emit(this.px + mx * a, this.py + my * a, f);
+                }
+                this.nextT += RECORDING_SAMPLE_MS;
+            }
+            this.pt = t;
+            this.px = x;
+            this.py = y;
+            this.pf = flags;
+        },
+
+        // The samples so far, as one string (after finish(), the whole run's)
+        getData = function() {
+            local parts = {};
+            for (i = 0; i < this.nchunks; i += 1) {
+                parts[i] = this.chunks[i];
+            }
+            parts[this.nchunks] = this.buf;
+            return RECORDING_Join(parts, this.nchunks + 1);
+        },
+
+        // Ends the recording, and gives the replay: the samples, with what's in info (key, level, mode, time, notes,
+        // deaths) and when it was made. Its memory goes to the replay.
+        finish = function(info) {
+            this.writeEvents(null);
+            this.finished = true;
+            local data = this.getData();
+            this.chunks = null;
+            this.buf = "";
+            local replay = {
+                v = RECORDING_VERSION,
+                ms = RECORDING_SAMPLE_MS,
+                q = RECORDING_UNITS_PER_SW,
+                x = this.x0,
+                y = this.y0,
+                f = this.f0,
+                n = this.n,
+                data = data,
+                date = SYSTEM_getUNIXTimestamp(),
+                os = SYSTEM_GetOSID(),
+            };
+            if (?info) {
+                foreach (k and v in info) {
+                    replay[k] = v;
+                }
+            }
+            return replay;
+        },
+    };
+};
+
+// Reads a replay back. sampleAt(ms) puts where the player was at that play time in x, y (world) and flags, between the
+// samples around it, and returns false once ms is past the end (x, y and flags are then the last sample's). After it,
+// takeEvents(ms) gives the events up to that play time not taken yet. Reading forwards is cheap; going back reads it
+// again from the start (and gives the events again). Returns null for something that isn't a replay.
+global RECORDING_Reader = function(replay) {
+    if (!?replay || typeName(replay) != "table" || !?replay.v || replay.v != RECORDING_VERSION
+            || !?replay.data || typeName(replay.data) != "string" || !?replay.n || replay.n < 1
+            || !?replay.ms || replay.ms < 1 || !?replay.q || replay.q < 1) {
+        return null;
+    }
+    local reader = {
+        replay = replay,
+        data = replay.data,
+        len = replay.data.Length(),
+        n = replay.n,
+        ms = replay.ms,
+        u = SW / replay.q,
+        far = RECORDING_SNAP_SW * replay.q,
+        x = 0, y = 0, flags = 0,
+
+        reset = function() {
+            this.pos = 0;
+            this.index = -1;          // the sample in qx, qy, qf
+            this.qx = this.replay.x;
+            this.qy = this.replay.y;
+            this.qf = this.replay.f;
+            this.af = this.qf;        // the flags being read
+            this.ax = this.qx;        // the sample before it
+            this.ay = this.qy;
+            this.bf = this.qf;
+            this.ended = false;       // read to the end, or to where the data is broken
+            this.evq = {};            // events read, not taken yet: { t, type, value }
+            this.evHead = 0;
+            this.evTail = 0;
+        },
+
+        // The value of the character at i, or null
+        at = function(i) {
+            global RECORDING_DEC;
+            if (i >= this.len) {
+                return null;
+            }
+            return RECORDING_DEC[this.data.GetAt(i)];
+        },
+
+        // A big step from 3 characters at i, or null
+        big = function(i) {
+            local a = this.at(i);
+            local b = this.at(i + 1);
+            local c = this.at(i + 2);
+            if (!?a || !?b || !?c) {
+                return null;
+            }
+            return a * 4096 + b * 64 + c - RECORDING_BIG_OFFSET;
+        },
+
+        // Reads up to the next sample (and the flags and events before it); false at the end or where the data is
+        // broken
+        next = function() {
+            while (!this.ended && this.pos < this.len) {
+                local c = this.at(this.pos);
+                if (!?c) {
+                    break;
+                }
+                if (c == RECORDING_TOKEN_FLAGS) {
+                    local f = this.at(this.pos + 1);
+                    if (!?f) {
+                        break;
+                    }
+                    this.af = f;
+                    this.pos += 2;
+                    continue;
+                }
+                if (c == RECORDING_TOKEN_EVENT) {
+                    local type = this.at(this.pos + 1);
+                    local ofs = this.at(this.pos + 2);
+                    local hi = this.at(this.pos + 3);
+                    local lo = this.at(this.pos + 4);
+                    if (!?type || !?ofs || !?hi || !?lo) {
+                        break;
+                    }
+                    local t = ofs;
+                    if (this.index > 0) {
+                        t += this.index * this.ms;
+                    }
+                    this.evq[this.evTail] = { t = t, type = type, value = hi * 64 + lo };
+                    this.evTail += 1;
+                    this.pos += 5;
+                    continue;
+                }
+                if (this.index + 1 >= this.n) {
+                    break;
+                }
+                local dx = null;
+                local dy = null;
+                if (c == RECORDING_TOKEN_BIG) {
+                    dx = this.big(this.pos + 1);
+                    dy = this.big(this.pos + 4);
+                    this.pos += 7;
+                } else if (c <= RECORDING_SMALL * 2) {
+                    local d = this.at(this.pos + 1);
+                    if (?d && d <= RECORDING_SMALL * 2) {
+                        dx = c - RECORDING_SMALL;
+                        dy = d - RECORDING_SMALL;
+                    }
+                    this.pos += 2;
+                }
+                if (!?dx || !?dy) {
+                    break;
+                }
+                this.ax = this.qx;
+                this.ay = this.qy;
+                this.bf = this.qf;
+                this.qx += dx;
+                this.qy += dy;
+                this.qf = this.af;
+                this.index += 1;
+                return true;
+            }
+            this.ended = true;
+            return false;
+        },
+
+        sampleAt = function(ms) {
+            if (ms < 0) {
+                ms = 0;
+            }
+            local k = MATH_INT(ms) / this.ms;       // between sample k and k + 1
+            if (this.index > k + 1) {
+                this.reset();
+            }
+            while (this.index < k + 1 && !this.ended) {
+                if (!this.next()) {
+                    break;
+                }
+            }
+            if (this.index < k + 1) {
+                // past the end (or where the data is broken): the last sample
+                this.x = this.qx * this.u;
+                this.y = this.qy * this.u;
+                this.flags = this.qf;
+                return ms <= (this.n - 1) * this.ms;
+            }
+            // ax, ay is sample k, qx, qy sample k + 1
+            local a = (ms - k * this.ms) / (1.0 * this.ms);
+            local dx = this.qx - this.ax;
+            local dy = this.qy - this.ay;
+            if (dx > this.far || dx < -this.far || dy > this.far || dy < -this.far) {
+                a = 0; // a teleport: stay until it happens
+            }
+            this.x = (this.ax + dx * a) * this.u;
+            this.y = (this.ay + dy * a) * this.u;
+            this.flags = this.bf;
+            if (a >= 0.5) {
+                this.flags = this.qf;
+            }
+            return true;
+        },
+
+        // The events up to that play time not taken yet, from 0, in the order they happened ({ t, type, value }), or
+        // null when there are none. Call it after sampleAt() with the same ms, which reads far enough.
+        takeEvents = function(ms) {
+            local events = null;
+            local n = 0;
+            while (this.evHead < this.evTail && this.evq[this.evHead].t <= ms) {
+                if (!?events) {
+                    events = {};
+                }
+                events[n] = this.evq[this.evHead];
+                n += 1;
+                this.evq[this.evHead] = null;
+                this.evHead += 1;
+            }
+            return events;
+        },
+
+        // How long the replay lasts: the run's time, or its samples'
+        getLength = function() {
+            if (?this.replay.time) {
+                return this.replay.time;
+            }
+            return (this.n - 1) * this.ms;
+        },
+    };
+    reader.reset();
+    return reader;
+};
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Levels and files
+
+// The key of a level's replays, from its level data (SAVEDATAHELPER_GetLevelData()): its version for a community level
+// (online or downloaded), so a level that is changed has new ones; its album and file for a campaign level. null for
+// anything else (the editor, the tutorials).
+global RECORDING_GetLevelKey = function(levelData) {
+    if (!?levelData || typeName(levelData) != "table") {
+        return null;
+    }
+    if (?levelData.versionID && ("" + levelData.versionID) != "") {
+        return "c:" + levelData.versionID;
+    }
+    if (?levelData.recordName && ?levelData.baseFilename) {
+        return "a:" + levelData.recordName + "/" + levelData.baseFilename;
+    }
+    return null;
+};
+
+// Who's playing: the PSN online ID (as the save has it when not signed in), or null
+global RECORDING_GetPlayerName = function() {
+    local id = OnlineCoordinator_GetOnlineID();
+    if (?id && typeName(id) == "string" && id != "") {
+        return id;
+    }
+    global SAVE_DATA;
+    if (?SAVE_DATA && ?SAVE_DATA.onlineID && typeName(SAVE_DATA.onlineID) == "string" && SAVE_DATA.onlineID != "") {
+        return SAVE_DATA.onlineID;
+    }
+    return null;
+};
+
+// What the game runs on (Mod core's MODCORE_GetPlatform(), when it has it), or null
+global RECORDING_GetPlatform = function() {
+    if (?MODCORE_GetPlatform) {
+        return MODCORE_GetPlatform();
+    }
+    return null;
+};
+
+// "1:23.45"
+global RECORDING_FormatTime = function(ms) {
+    if (!?ms) {
+        return "?";
+    }
+    ms = MATH_INT(ms);
+    local m = ms / 60000;
+    local s = (ms / 1000) % 60;
+    local cs = (ms / 10) % 100;
+    local text = "" + m + ":";
+    if (s < 10) {
+        text = text + "0";
+    }
+    text = text + s + ".";
+    if (cs < 10) {
+        text = text + "0";
+    }
+    return text + cs;
+};
+
+// Whether replay a is a better run than b (more notes, then a shorter time, as the leaderboards have it). Either can be
+// a replay or just { time, notes }; null is no run at all.
+global RECORDING_IsBetter = function(a, b) {
+    if (!?a) {
+        return false;
+    }
+    if (!?b) {
+        return true;
+    }
+    return Watermelon_IsScoreGreaterThan(
+        Watermelon_PackScore(a.notes, MATH_INT(a.time)),
+        Watermelon_PackScore(b.notes, MATH_INT(b.time))
+    );
+};
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Recording what you play
+
+global RECORDING;
+if (!?RECORDING) {
+    RECORDING = {
+        proc = null,            // the level being played (its Platformer_Main)
+        lastT = 0,
+        rec = null,             // this run: { key, level, mode, encoder, cheated, ... }
+        listeners = {},
+        nlisteners = 0,
+        blockers = {},          // who doesn't want runs recorded now (RECORDING_SetBlocked), by name
+        nblockers = 0,
+
+        status = function(text) {
+            MODCORE_SetStatus("recording", text);
+        },
+        log = function(text) {
+            MODCORE_Log("recording", text);
+        },
+
+        update = function(msElapsed) {
+            this.updateRecording(msElapsed);
+            return false;
+        },
+
+        flagsOf = function(player, won) {
+            local flags = 0;
+            if (player.isDead()) {
+                flags += RECORDING_FLAG_DEAD;
+            }
+            if (?player.stickyOn && player.stickyOn) {
+                flags += RECORDING_FLAG_STICKY;
+            }
+            if (won) {
+                flags += RECORDING_FLAG_WON;
+            }
+            if (player.isInVehicle()) {
+                flags += RECORDING_FLAG_VEHICLE;
+            }
+            if (player.isEntityControlled()) {
+                flags += RECORDING_FLAG_CONTROLLED;
+            }
+            return flags;
+        },
+
+        // A run starts: the play timer started again in that level
+        begin = function(proc, t) {
+            local levelData = SAVEDATAHELPER_GetLevelData();
+            local key = RECORDING_GetLevelKey(levelData);
+            if (!?key) {
+                this.rec = null;
+                return;
+            }
+            local level = key;
+            if (?levelData.trackName) {
+                level = "" + levelData.trackName;
+            }
+            // where the level is, to load it again to watch the run from a menu
+            local where = {};
+            foreach (k in { "recordName", "baseFilename", "levelID", "versionID", "authorID", "artist", "difficulty" }) {
+                if (?levelData[k]) {
+                    where[k] = "" + levelData[k];
+                }
+            }
+            this.rec = {
+                key = key,
+                level = level,
+                where = where,
+                mode = proc.mode,
+                encoder = RECORDING_Encoder(),
+                cheated = false,
+                // where the music was as the run started, to start a replay's the same way
+                // (things such as cannons go by all of the level's step counters, not only the sequencer's, which
+                // keeps going from before a restart)
+                music = {
+                    t = MATH_INT(t),      // the play time these were at
+                    step = MainSequencer.getCurrentStep(),
+                    msTillNextStep = MainSequencer.getMSTillNextStep(),
+                    msPerStep = MainSequencer.getMSPerStep(),
+                    bpm = MainSequencer.getBPM(),
+                    step40 = proc.step40,
+                    step80 = proc.step80,
+                    step100 = proc.step100,
+                    stepForever = proc.stepForever,
+                },
+                lastStep = proc.stepForever,
+                lastInput = -1,
+                lastStick = RECORDING_STICK_NONE,
+                bucketMs = 0,         // the slowest frame (ms) in the bucket being filled, and how long it's been
+                bucketWorst = 0,
+                buckets = {},         // the slowest frame (ms) of the last buckets
+                nbuckets = 0,
+                lastFrameFps = -100,
+                got = {},             // note index -> true, for the notes you have
+                noteCount = -1,       // the stats' note count, as the notes were last looked at
+                wasDead = false,
+            };
+        },
+
+        // Looks at which notes you have, and adds an event for each one you got or lost since the last look
+        scanNotes = function(proc, rec, t) {
+            local notes = proc.notePlants;
+            if (!?notes || !?notes.size) {
+                return;
+            }
+            for (i = 0; i < notes.size; i += 1) {
+                local e = notes[i];
+                local got = ?e && e.isGot();
+                if (!?got) {
+                    got = false; // isGot() can give null
+                }
+                if (got && !?rec.got[i]) {
+                    rec.got[i] = true;
+                    rec.encoder.event(t, RECORDING_EVENT_NOTE_GOT, i);
+                } else if (!got && ?rec.got[i]) {
+                    rec.got[i] = null;
+                    rec.encoder.event(t, RECORDING_EVENT_NOTE_LOST, i);
+                }
+            }
+        },
+
+        // How many notes the stats say you have (it changes as you get one, and when you die), or -1
+        noteCountOf = function() {
+            local stats = GameSystem.getProcess("Platformer_StatsProcess");
+            if (?stats && ?stats.Level && ?stats.Level.notesInPocket && ?stats.Level.notesBanked) {
+                return stats.Level.notesInPocket + stats.Level.notesBanked;
+            }
+            return -1;
+        },
+
+        updateRecording = function(msElapsed) {
+            local proc = GameSystem.getProcess("Platformer_Main");
+            if (!?proc || !?proc.mode || !(proc.mode == "play" || proc.mode == "playOnline") || !?proc.player
+                    || !?proc.player.state || proc.isLoadingLevel() || this.nblockers > 0) {
+                this.proc = null;
+                this.rec = null;
+                return;
+            }
+            local t = GameSystem.getMSSincePlayStart();
+            if (proc != this.proc) {
+                // a level was loaded: the timer was just started, unless this mod came in mid-run
+                this.proc = proc;
+                this.rec = null;
+                if (t < 1000) {
+                    this.begin(proc, t);
+                }
+            } else if (t < this.lastT) {
+                // the timer started again: spawning, or restarting the level
+                this.begin(proc, t);
+            }
+            this.lastT = t;
+
+            local rec = this.rec;
+            if (!?rec || rec.encoder.finished) {
+                return;
+            }
+            global DONTPOSTBECAUSEYOUCHEATED;
+            if (?DONTPOSTBECAUSEYOUCHEATED && DONTPOSTBECAUSEYOUCHEATED) {
+                rec.cheated = true;
+            }
+            local player = proc.player;
+            local won = player.state.getState() == player.WIN_STATEID;
+            local pos = player.PhysicsData.getPos();
+            rec.encoder.frame(t, pos.x, pos.y, this.flagsOf(player, won));
+
+            // the notes: looked at when the count changes (you got one, or died), when you respawn (the notes since
+            // the last checkpoint are put back then), and at the start and the end
+            local dead = player.isDead();
+            local count = this.noteCountOf();
+            if (count != rec.noteCount || count < 0 || (rec.wasDead && !dead) || won) {
+                rec.noteCount = count;
+                this.scanNotes(proc, rec, t);
+            }
+            rec.wasDead = dead;
+
+            // what you're pressing, when it changes
+            local keyProc = GameSystem.getProcess("ControllerConfig");
+            if (?keyProc && ?player.logicalDir && ?player.dirPerc) {
+                local input = RECORDING_PackInput(player.logicalDir, player.dirPerc, keyProc.isKeyPressed("jump"),
+                    keyProc.isKeyPressed("stick"));
+                if (input != rec.lastInput) {
+                    rec.lastInput = input;
+                    rec.encoder.event(t, RECORDING_EVENT_INPUT, input);
+                }
+            }
+
+            // where it is on what it's stuck to, when that changes: a replay keeps it there, should the thing be
+            // somewhere else than it was
+            local stick = RECORDING_STICK_NONE;
+            local body = RECORDING_GetStickBody(player);
+            if (?body) {
+                local bp = body.getPos();
+                stick = RECORDING_PackStick(pos.x - bp.x, pos.y - bp.y);
+            }
+            if (stick != rec.lastStick) {
+                rec.lastStick = stick;
+                rec.encoder.event(t, RECORDING_EVENT_STICK, stick);
+            }
+
+            // the frame rate of the slowest frame lately, when it changes (a replay can show it, as dropped frames play
+            // out differently): a drop of a few frames shows, as it wouldn't in a frame rate averaged over a longer time.
+            // A frame over a second is a level loading, not a drop.
+            local frameMs = msElapsed;
+            if (frameMs > 1000) {
+                frameMs = 1000;
+            }
+            if (frameMs > rec.bucketWorst) {
+                rec.bucketWorst = frameMs;
+            }
+            rec.bucketMs += msElapsed;
+            if (rec.bucketMs >= RECORDING_FRAME_BUCKET_MS) {
+                rec.buckets[rec.nbuckets % RECORDING_FRAME_BUCKETS] = rec.bucketWorst;
+                rec.nbuckets += 1;
+                rec.bucketMs = 0;
+                rec.bucketWorst = 0;
+                local worst = 0;
+                for (i = 0; i < RECORDING_FRAME_BUCKETS; i += 1) {
+                    if (?rec.buckets[i] && rec.buckets[i] > worst) {
+                        worst = rec.buckets[i];
+                    }
+                }
+                if (worst > 0) {
+                    local fps = 1000.0 / worst;
+                    if (fps >= 10) {
+                        fps = RECORDING_Round(fps / 5.0) * 5;
+                    } else {
+                        fps = RECORDING_Round(fps);
+                    }
+                    if (fps < 1) {
+                        fps = 1;
+                    }
+                    if (fps > 4095) {
+                        fps = 4095;
+                    }
+                    if (fps != rec.lastFrameFps) {
+                        rec.lastFrameFps = fps;
+                        rec.encoder.event(t, RECORDING_EVENT_FRAME, fps);
+                    }
+                }
+            }
+
+            local step = proc.stepForever;
+            if (?step && step != rec.lastStep) {
+                rec.lastStep = step;
+                // the run's first step: when the music's steps came, to line a replay's up with to the frame
+                if (!?rec.music.anchorT && step >= 0) {
+                    rec.music.anchorT = MATH_INT(t);
+                    rec.music.anchorF = step;
+                }
+                if (step >= 0 && step % RECORDING_MUSIC_SYNC_STEPS == 0) {
+                    rec.encoder.event(t, RECORDING_EVENT_MUSIC, step % 4096);
+                }
+            }
+
+            if (won) {
+                this.finish(proc, rec, t);
+            }
+        },
+
+        // You won: the run is a replay, given to the run listeners
+        finish = function(proc, rec, t) {
+            if (rec.encoder.tooLong || rec.cheated) {
+                rec.encoder.finished = true;
+                rec.encoder.chunks = null;
+                if (rec.cheated) {
+                    this.log("not keeping a run of " + rec.level + " played with a cheat");
+                } else {
+                    this.log("not keeping a run of " + rec.level + ": longer than " + RECORDING_FormatTime(RECORDING_MAX_MS));
+                }
+                return;
+            }
+            local time = t;
+            local deaths = 0;
+            local stats = GameSystem.getProcess("Platformer_StatsProcess");
+            if (?stats && ?stats.Level) {
+                if (stats.Level.completed && ?stats.Level.elapsedTime) {
+                    time = stats.Level.elapsedTime;
+                }
+                deaths = stats.Level.deaths;
+            }
+            local replay = rec.encoder.finish({
+                key = rec.key,
+                level = rec.level,
+                mode = rec.mode,
+                time = MATH_INT(time),
+                notes = proc.getNumNotePlantsGot(),
+                totalNotes = proc.getNumNotePlants(),
+                deaths = deaths,
+                player = RECORDING_GetPlayerName(),
+                platform = RECORDING_GetPlatform(), // what it was played on
+                where = rec.where,
+                music = rec.music,
+                inputs = 1,           // has input events
+            });
+            this.log("recorded " + rec.level + " in " + RECORDING_FormatTime(replay.time) + " (" + replay.notes + " notes, "
+                + replay.n + " samples, " + replay.data.Length() + " bytes)");
+
+            for (i = 0; i < this.nlisteners; i += 1) {
+                this.listeners[i](replay);
+            }
+        },
+    };
+
+    if (?GAMEUPDATEDATA) {
+        GAMEUPDATEDATA.registerAction(RECORDING);
+        RECORDING.status("Recording your runs");
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// For other mods
+
+// Whether a run is being recorded now
+global RECORDING_IsRecording = function() {
+    global RECORDING;
+    return ?RECORDING.rec && !RECORDING.rec.encoder.finished;
+};
+
+// The run being recorded: { key, level, mode, encoder } (encoder.getData() is its samples so far), or null
+global RECORDING_GetRecording = function() {
+    global RECORDING;
+    if (!RECORDING_IsRecording()) {
+        return null;
+    }
+    return RECORDING.rec;
+};
+
+// The key of the level being played, or null
+global RECORDING_GetCurrentKey = function() {
+    return RECORDING_GetLevelKey(SAVEDATAHELPER_GetLevelData());
+};
+
+// Stops runs being recorded while blocked is true, for whoever is named (a mod's id): a mod playing a replay, so that
+// isn't recorded as a run of yours. The run being recorded is dropped. Recording starts again at the next run once no
+// one blocks it.
+global RECORDING_SetBlocked = function(name, blocked) {
+    global RECORDING;
+    if (blocked && !?RECORDING.blockers[name]) {
+        RECORDING.blockers[name] = true;
+        RECORDING.nblockers += 1;
+        RECORDING.rec = null;
+        RECORDING.proc = null;
+    } else if (!blocked && ?RECORDING.blockers[name]) {
+        RECORDING.blockers[name] = null;
+        RECORDING.nblockers -= 1;
+    }
+};
+
+// Calls fn(replay) each time you finish a level (the replay of that run, whether it's your best or not)
+global RECORDING_AddRunListener = function(fn) {
+    global RECORDING;
+    RECORDING.listeners[RECORDING.nlisteners] = fn;
+    RECORDING.nlisteners += 1;
+};
