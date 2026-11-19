@@ -969,6 +969,16 @@ if (!?RECORDING) {
             if (?replay.savedID && ?this.index.replays["r" + replay.savedID]) {
                 return this.index.replays["r" + replay.savedID];
             }
+            // the previous best that couldn't be read when this became the best
+            if (!?replay.previousBest && ?replay.previousBestID) {
+                local old = this.index.replays["r" + replay.previousBestID];
+                if (?old) {
+                    local run = this.loadRun(old);
+                    if (?run) {
+                        replay.previousBest = this.copyRun(run);
+                    }
+                }
+            }
             local freeKB = SAVEDATA_getSystemFreeSpaceQuota();
             if (freeKB < RECORDING_MIN_FREE_KB) {
                 this.status("Can't save runs: the savedata has only " + freeKB + " KB left");
@@ -1056,12 +1066,58 @@ if (!?RECORDING) {
                 replay.prevBest = best;
                 if (RECORDING_IsBetter(replay, best)) {
                     replay.pb = true;
+                    this.keepPreviousBest(replay);
                     this.index.bests[replay.key] = { time = replay.time, notes = replay.notes };
                     this.indexDirty = true;
                     this.requestSave(RECORDING_SAVE_AFTER_WIN_MS);
                 }
             }
             this.lastRun = replay;
+        },
+
+        // A copy of a run without what's about it rather than of it (so a run's previous best doesn't hold its own, and on)
+        copyRun = function(run) {
+            local copy = {};
+            foreach (k and v in run) {
+                if (k != "previousBest" && k != "previousBestID" && k != "savedID" && k != "pb" && k != "prevBest") {
+                    copy[k] = v;
+                }
+            }
+            return copy;
+        },
+
+        // A new best (replay): the best run there was before it is kept with it (as .previousBest, saved with it), so it can be
+        // compared to for as long as the run is there. The run you last finished, or the best saved one, whichever was better;
+        // none when there's none to be had (a best that wasn't saved is gone once the game is closed). A saved one that can't
+        // be read now (the game saves) is read when the new best is saved (.previousBestID).
+        keepPreviousBest = function(replay) {
+            local best = null;
+            local old = this.lastRun;
+            if (?old && old.key == replay.key && !(?old.unfinished && old.unfinished)) {
+                best = old;
+            }
+            local entry = null;
+            if (?this.index) {
+                foreach (k and e in this.index.replays) {
+                    if (e.key == replay.key && !(?e.unfinished && e.unfinished) && RECORDING_IsBetter(e, best)) {
+                        best = e;
+                        entry = e;
+                    }
+                }
+            }
+            if (!?best) {
+                return;
+            }
+            if (!?entry) {
+                replay.previousBest = this.copyRun(best);
+                return;
+            }
+            local run = this.loadRun(entry);
+            if (?run) {
+                replay.previousBest = this.copyRun(run);
+            } else {
+                replay.previousBestID = entry.id;
+            }
         },
 
         // Saves a run you finished, as the "Automatically save" setting says
@@ -1509,7 +1565,10 @@ if (!?RECORDING) {
                         rec.wonT = t;
                     }
                     local st = GameSystem.getProcess("Platformer_StatsProcess");
-                    local ready = ?st && ?st.Level && st.Level.completed && ?st.Level.elapsedTime;
+                    // (and the win screen is up: the stats' time can still change before it, and the win screen's is the
+                    // one the game reports)
+                    local ready = ?st && ?st.Level && st.Level.completed && ?st.Level.elapsedTime
+                        && ?GameSystem.getProcess("Platformer_WinScreenProcess");
                     if (ready || t - rec.wonT > RECORDING_WIN_WAIT_MS) {
                         this.finish(proc, rec, t);
                     }
@@ -1609,6 +1668,7 @@ if (!?RECORDING) {
             if (?stats && ?stats.Level) {
                 if (stats.Level.completed && ?stats.Level.elapsedTime) {
                     time = stats.Level.elapsedTime;
+                    this.log("run time: the game's " + MATH_INT(time) + " ms, the play timer's " + MATH_INT(t) + " ms");
                 }
                 deaths = stats.Level.deaths;
             }
@@ -1798,7 +1858,7 @@ MODSETTINGS_Register("recordings", {
     { id = "maxMinutes", name = "Longest run (minutes)", type = "number", defaultValue = 200, min = 1, max = 200, step = 1,
       description = "A run longer than this stops being recorded." },
     { id = "autosave", name = "Automatically save", type = "choice",
-      options = { "Personal bests", "All completed runs", "All runs", "No runs" }, defaultValue = "Personal bests",
+      options = { "Personal bests", "All completed runs", "All runs", "No runs" }, defaultValue = "All completed runs",
       description = "Which runs are saved without asking. All runs also saves the ones you leave or restart. Other mods can still save runs." },
     { id = "stats", name = "Saved runs", type = "info",
       text = function() {

@@ -371,6 +371,9 @@ if (!?REPLAYS) {
             for (i = 0; i < 6; i += 1) {
                 down[i] = Input.isKeyPressed(keys[i]); // your own: only the car's buttons get the run's (REPLAYS_IsKeyPressed)
             }
+            // left and right: what to compare to, with Ghosts (the D-pad, the left stick or the arrow keys)
+            down[6] = Input.isKeyPressed(JOYSTICK0_LEFT) || Input.isKeyPressed(JOYSTICK0_LS_LEFT) || Input.isKeyPressed(KEYBOARD_LEFT);
+            down[7] = Input.isKeyPressed(JOYSTICK0_RIGHT) || Input.isKeyPressed(JOYSTICK0_LS_RIGHT) || Input.isKeyPressed(KEYBOARD_RIGHT);
             local before = this.keysBefore;
             this.keysBefore = down;
             local r = this.replay;
@@ -398,6 +401,12 @@ if (!?REPLAYS) {
                 this.restart();
             } else if (down[5] && !before[5]) {
                 this.uiHidden = !this.uiHidden;
+            } else if (?GHOST_HasReplayChoice && GHOST_HasReplayChoice() && !this.uiHidden) {
+                if (down[6] && !before[6]) {
+                    GHOST_StepReplayChoice(-1);
+                } else if (down[7] && !before[7]) {
+                    GHOST_StepReplayChoice(1);
+                }
             }
         },
 
@@ -1857,7 +1866,13 @@ if (!?REPLAYS) {
             local BAR = SW * 0.45;
             local ICON = SW * 1.2;
             local w = SW * 28.0;
-            local h = GAP + LINE * 4.0 + GAP;
+            // with Ghosts: a row more, to choose what to compare to
+            local choice = ?GHOST_HasReplayChoice && GHOST_HasReplayChoice();
+            local rows = 4.0;
+            if (choice) {
+                rows = 5.0;
+            }
+            local h = GAP + LINE * rows + GAP;
             local cx = aspect * H / 2.0 - PAD - w / 2.0;
             local cy = H / 2.0 - PAD - h / 2.0;
 
@@ -1997,6 +2012,12 @@ if (!?REPLAYS) {
             drawList.printUntranslated(barR, right, y - TEXT * 0.9 / 3.0, 0,
                 RECORDING_FormatTime(now) + " / " + RECORDING_FormatTime(length), TEXT * 0.9, TEXTALIGN_RIGHT);
             y -= LINE;
+
+            // with Ghosts: what to compare to (left and right), as wide as the panel
+            if (choice) {
+                GHOST_DrawReplayChoice(drawList, left, right, y, LINE, TEXT, alpha);
+                y -= LINE;
+            }
 
             // its buttons (X: hides it, and shows it again)
             // in this order: Pause (Play), Back, Save or Delete, Restart, Hide UI

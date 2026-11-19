@@ -38,7 +38,7 @@ A mod asks for a run to be saved (`RECORDING_SaveRun`), lists the saved ones and
 
 Each saved run is a file of its own in the savedata (`recording_<id>.json.z`, compressed: a minute is a few KB), and `recording_index.json.z` lists them, with what a list shows of each (so no file is read to show one), and your best run of each level (for "new best"), saved or not. They are written along with the next save the game makes itself, as the game can't make two saves at once (a save of this mod's own could make one of the game's fail). If the game hasn't saved by then, they're saved on their own: half a second after a run is saved or deleted, 4 seconds after a win (so not over the win screen's own save). No run is saved when the savedata has less than 256 KB left. The Mods list shows how saving went, as this mod's status.
 
-The run you last finished is kept (in memory, about 25 KB a 5-minute run) till you finish another, with `.pb` set when it's your best of the level. Giving up a run (`RECORDING_SnapshotRun`) can be kept as an unfinished one (`RECORDING_KeepUnfinished`): the level's latest is the one that stays.
+The run you last finished is kept (in memory, about 25 KB a 5-minute run) till you finish another, with `.pb` set when it's your best of the level, and then `.previousBest` too: the best run there was before it (a copy, saved with the run, if that one was still there). Giving up a run (`RECORDING_SnapshotRun`) can be kept as an unfinished one (`RECORDING_KeepUnfinished`): the level's latest is the one that stays.
 
 ## Settings
 
@@ -47,7 +47,7 @@ In Mods, then Mod settings, then Recording:
 - **Record runs**: on by default. Off, no new runs are recorded.
 - **Samples per second**: how often your position is recorded (20 by default, 10 to 50). A run is read back at the rate it was recorded with.
 - **Longest run (minutes)**: a longer run stops being recorded (200 by default, 1 to 200).
-- **Automatically save**: which finished runs are saved without asking: **Personal bests**, **All completed runs**, **All runs** (also the ones you leave or restart, kept as the level's unfinished run) or **No runs**; the default is Personal bests. Other mods can still save runs with `RECORDING_SaveRun`.
+- **Automatically save**: which finished runs are saved without asking: **Personal bests**, **All completed runs**, **All runs** (also the ones you leave or restart, kept as the level's unfinished run) or **No runs**; the default is All completed runs. Other mods can still save runs with `RECORDING_SaveRun`.
 - **Saved runs**: how many runs are saved, on how many levels, and how much space they take.
 - **Remove all saved runs**: press it twice. Your best times are kept.
 
