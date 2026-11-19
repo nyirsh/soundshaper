@@ -9,5 +9,6 @@
   "entities": [],
   "dependencies": ["mod-core", "recordings", "toast"],
   "repositoryUrl": "https://gitlab.com/soundshaper/soundshaper",
+  "screenshots": ["screenshots/1.png"],
   "changelog": "Fix crash and add more comparisons"
 }
