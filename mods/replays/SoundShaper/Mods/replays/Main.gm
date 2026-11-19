@@ -15,6 +15,7 @@ if (!?REPLAYS) {
         replay = null,          // the replay being played (see watch)
         fps = RECORDING_FpsMeter(), // this frame rate, measured all the time
         feeding = false,        // a press of the run's is being given to what has the player
+        releasing = false,      // this mod is getting the player out of a vehicle itself (a vehicle lets go of it otherwise only for the run)
         MARKER_CELLS = 0.75,    // the run's marker shows when the player is this far from where the run was
         VEHICLE_CHASE_SPEED = 0.06, // how fast (SW per ms) a car is moved back to the path
         VEHICLE_HELD_MS = 100,  // a vehicle the run had got out of lets go sooner
@@ -433,6 +434,7 @@ if (!?REPLAYS) {
                     return;
                 }
                 r.paused = true;
+                this.takeHolder(r); // what has the player is told to ignore your presses from now on
                 r.pauseProc = proc;
                 r.pausedRT = r.lastT - r.tOffset; // where the replay is
                 SEQUENCER_PauseAllSequencers();
@@ -829,21 +831,51 @@ if (!?REPLAYS) {
                 holder.replaysOnKeyRelease = holder.onKeyRelease;
                 holder.onKeyPress = function(kc) {
                     global REPLAYS;
-                    if (?REPLAYS.replay && REPLAYS.replay.inputs && !REPLAYS.feeding) {
-                        return; // yours, during a replay
+                    if (?REPLAYS.replay && (REPLAYS.replay.inputs || REPLAYS.replay.paused) && !REPLAYS.feeding) {
+                        return; // yours, during a replay (and always while it's paused: X to play on is not for the car)
                     }
                     if (?this.replaysOnKeyPress) {
                         return this.replaysOnKeyPress(kc);
                     }
                 };
+                // the car lets go of the player only when the run does (or the replay ends): not for a press of yours, which
+                // got to it in a way that skips the wrappers above
+                if (?holder.releasePlayer) {
+                    holder.replaysReleasePlayer = holder.releasePlayer;
+                    holder.releasePlayer = function() {
+                        global REPLAYS;
+                        if (?REPLAYS.replay && (REPLAYS.replay.inputs || REPLAYS.replay.paused) && !REPLAYS.feeding
+                                && !REPLAYS.releasing) {
+                            this.bShouldPlayPlayerExitSound = false;
+                            return;
+                        }
+                        return this.replaysReleasePlayer();
+                    };
+                }
                 holder.onKeyRelease = function(kc) {
                     global REPLAYS;
-                    if (?REPLAYS.replay && REPLAYS.replay.inputs && !REPLAYS.feeding) {
+                    if (?REPLAYS.replay && (REPLAYS.replay.inputs || REPLAYS.replay.paused) && !REPLAYS.feeding) {
                         return;
                     }
                     if (?this.replaysOnKeyRelease) {
                         return this.replaysOnKeyRelease(kc);
                     }
+                };
+            }
+            // the car asks the controller config whether a press is the jump to get out (its onKeyPress, which the engine may
+            // call without going through the wrapper above): not your presses (X, to pause), while a replay plays
+            local config = GameSystem.getProcess("ControllerConfig");
+            if (?config && typeName(config) == "table" && !?config.replaysIsKey) {
+                config.replaysIsKey = config.isKey;
+                config.isKey = function(desc, kc) {
+                    global REPLAYS;
+                    local r = REPLAYS.replay;
+                    if (desc == "jump" && ?r && (r.inputs || r.paused) && !REPLAYS.feeding && ?r.player
+                            && ?r.player.state && r.player.isInVehicle()
+                            && !?GameSystem.getProcess("Platformer_PopupProcess")) {
+                        return false;
+                    }
+                    return this.replaysIsKey(desc, kc);
                 };
             }
             return holder;
@@ -939,6 +971,7 @@ if (!?REPLAYS) {
                 r.tOffset = t - r.pausedRT;
                 r.lastT = t;
                 r.resumeFrames = 120; // it can be some frames before it does
+                r.pauseGuard = 60; // frames after a pause when a vehicle the run is still in is put back round the player
             }
             if (?r.resumeFrames && r.resumeFrames > 0) {
                 r.resumeFrames -= 1;
@@ -1115,46 +1148,21 @@ if (!?REPLAYS) {
             if (player.isInVehicle() && (padNow & 4) != 0 && (padBefore & 4) == 0) {
                 local pressCar = player.getVehicleEntity();
                 if (?pressCar && ?pressCar.onKeyPress) {
+                    this.feeding = true; // the run's press: the wrapped onKeyPress (see takeHolder) lets it through
                     pressCar.onKeyPress(JOYSTICK0_SQUARE);
-                }
-            }
-
-            // while in a vehicle: what it's given, twice a second, to see why it doesn't drive as it did
-            if (player.isInVehicle()) {
-                if (!?r.vehicleLogT || t - r.vehicleLogT >= 500) {
-                    r.vehicleLogT = t;
-                    local car = player.getVehicleEntity();
-                    local speed = -1.0;
-                    local airborne = "?";
-                    if (?car && ?car.mainpb) {
-                        speed = MATH_INT(car.mainpb.getSpeed() / SW * 1000.0) / 1000.0;
-                    }
-                    if (?car && ?car.getIsAirborne) {
-                        airborne = "" + car.getIsAirborne();
-                    }
-                    // what the car's own script sees (it reads the keys and the player's direction itself)
-                    local seen = "";
-                    if (?car) {
-                        seen = ", car sees R1 " + REPLAYS_IsKeyPressed(JOYSTICK0_R1) + " L1 " + REPLAYS_IsKeyPressed(JOYSTICK0_L1)
-                            + " Sq " + REPLAYS_IsKeyPressed(JOYSTICK0_SQUARE) + " left " + player.keyProc.isKeyPressed("left")
-                            + " right " + player.keyProc.isKeyPressed("right") + ", thrusting " + car.getIsThrusting()
-                            + ", curDir " + car.iCurrentDirection + ", stickAccel " + car.bUseStickForAccelerate
-                            + ", buttonAccel " + car.bUseButtonsForAccelerate + ", logicalDir "
-                            + MATH_INT(player.getLogicalDir().x * 100) / 100.0 + ", dirPerc "
-                            + MATH_INT(player.getDirPerc() * 100) / 100.0 + ", up.y "
-                            + MATH_INT(car.mainpb.getDir().getLeftNormal().y * 100) / 100.0 + ", hasPad " + r.hasPad + "";
-                    }
-                    this.log("vehicle at " + MATH_INT(t) + " ms: pad " + r.pad + ", dir (" + MATH_INT(r.input.dir.x * 100) / 100.0
-                        + ", " + MATH_INT(r.input.dir.y * 100) / 100.0 + ") x" + MATH_INT(r.input.perc * 100) / 100.0
-                        + ", speed " + speed + " cells/ms, airborne " + airborne + ", run in vehicle "
-                        + ((flags & RECORDING_FLAG_VEHICLE) != 0) + ", at (" + MATH_INT(player.PhysicsData.getPos().x / SW)
-                        + ", " + MATH_INT(player.PhysicsData.getPos().y / SW) + ") run (" + MATH_INT(reader.x / SW) + ", "
-                        + MATH_INT(reader.y / SW) + ")" + seen);
+                    this.feeding = false;
                 }
             }
 
             // something has the player that let go of the run's (a swing it missed the jump off): it lets go
             this.takeHolder(r);
+            // playing on after a pause must not get the player out of a vehicle the run is still in: put back in it
+            if (?r.pauseGuard && r.pauseGuard > 0) {
+                r.pauseGuard -= 1;
+                if ((flags & RECORDING_FLAG_VEHICLE) != 0 && ?r.vehicleUid && !player.isInVehicle() && !player.isDead()) {
+                    this.enterVehicle(r, r.vehicleUid);
+                }
+            }
             local runHeld = (flags & (RECORDING_FLAG_CONTROLLED | RECORDING_FLAG_VEHICLE)) != 0;
             if (player.isEntityControlled() && !runHeld && !player.isDead()) {
                 r.heldMs += t - r.pt;
@@ -1166,7 +1174,9 @@ if (!?REPLAYS) {
                     r.heldMs = 0;
                     this.log("let go of what had the player at " + MATH_INT(t) + " ms (the run's was let go)");
                     if (?vehicle && ?vehicle.releasePlayer) {
+                        this.releasing = true;
                         vehicle.releasePlayer(); // out, as the run got out: the vehicle lets go of it too
+                        this.releasing = false;
                     } else {
                         player.setIsEntityControlled(false);
                     }
@@ -1411,7 +1421,9 @@ if (!?REPLAYS) {
                 local vehicle = player.getVehicleEntity();
                 if (?vehicle && ?vehicle.releasePlayer) {
                     vehicle.bShouldPlayPlayerExitSound = false;
+                    this.releasing = true;
                     vehicle.releasePlayer();
+                    this.releasing = false;
                 }
             }
         },
@@ -1419,12 +1431,15 @@ if (!?REPLAYS) {
         // Gets the player out of the vehicle it's in, as the vehicle lets go of it
         leaveVehicle = function(r) {
             local player = r.player;
+            r.vehicleUid = null;
             if (player.isDead() || !player.isInVehicle()) {
                 return;
             }
             local vehicle = player.getVehicleEntity();
             if (?vehicle && ?vehicle.releasePlayer) {
+                this.releasing = true;
                 vehicle.releasePlayer();
+                this.releasing = false;
                 this.log("took the player out of the vehicle the run got out of, at " + MATH_INT(r.lastT - r.tOffset) + " ms");
             }
         },
@@ -1432,6 +1447,7 @@ if (!?REPLAYS) {
         // Puts the player in the vehicle with that UID (of 4096), as touching it does, unless it's in a vehicle already
         enterVehicle = function(r, uid) {
             local player = r.player;
+            r.vehicleUid = uid;
             if (player.isInVehicle() || player.isDead()) {
                 return;
             }
@@ -2148,7 +2164,7 @@ global REPLAYS_IsKeyPressed = function(kc) {
     global JOYSTICK0_L1;
     global JOYSTICK0_SQUARE;
     local r = REPLAYS.replay;
-    if (?r && r.inputs && !r.paused) {
+    if (?r && r.inputs) {
         if (kc == JOYSTICK0_R1) {
             return (r.pad & 1) != 0;
         } else if (kc == JOYSTICK0_L1) {

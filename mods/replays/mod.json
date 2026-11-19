@@ -1,14 +1,14 @@
 {
   "name": "Replays",
   "id": "replays",
-  "version": 2,
+  "version": 3,
   "author": "turecross321",
   "description": "Watch recorded runs on levels!",
   "category": "qol",
   "platforms": ["ps3", "psvita", "ps4", "rpcs3", "openegg"],
   "entities": [],
   "dependencies": ["mod-core", "recordings"],
-  "changelog": "Add ghost comparison UI into replay menu.",
+  "changelog": "Fix bug where vehicles would be dismounted when pausing replay.",
   "screenshots": ["screenshots/1.png"],
   "exclude": ["tests"],
   "repositoryUrl": "https://gitlab.com/soundshaper/soundshaper"
