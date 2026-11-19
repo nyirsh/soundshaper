@@ -9,6 +9,7 @@
   "entities": [],
   "dependencies": ["mod-core", "recordings"],
   "changelog": "Add ghost comparison UI into replay menu.",
+  "screenshots": ["screenshots/1.png"],
   "exclude": ["tests"],
   "repositoryUrl": "https://gitlab.com/soundshaper/soundshaper"
 }
