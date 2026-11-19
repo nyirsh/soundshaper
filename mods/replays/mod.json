@@ -8,7 +8,7 @@
   "platforms": ["ps3", "psvita", "ps4", "rpcs3", "openegg"],
   "entities": [],
   "dependencies": ["mod-core", "recordings"],
-  "changelog": "Add ghost ui into replay menu.",
+  "changelog": "Add ghost comparison UI into replay menu.",
   "exclude": ["tests"],
   "repositoryUrl": "https://gitlab.com/soundshaper/soundshaper"
 }
