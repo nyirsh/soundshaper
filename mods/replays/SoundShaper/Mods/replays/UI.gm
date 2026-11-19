@@ -441,12 +441,26 @@ global REPLAYS_ShowRunPopup = function(replay, context) {
 
 // The list, drawn in a popup's body: up and down choose one
 global REPLAYS_ListBody = function(entries, showLevel, key) {
-    local ROWS = 6;
-    local ROW_H = SW * 2.4;
+    local ROWS = 5;
+    local ROW_H = SW * 3.5;   // two lines to a row
     local n = tableCount(entries);
+    // when it doesn't all fit, a scrollbar at the right of the rows (as in the mods list)
+    local ROW_W = REPLAYS_POPUP_W - SW * 3.5;   // the rows are left aligned, leaving room for it
+    local trackH = ROWS * ROW_H * 0.9;
+    local thumbH = trackH;
+    if (n > ROWS) {
+        thumbH = trackH * ROWS / n;
+        if (thumbH < SW * 1.0) {
+            thumbH = SW * 1.0;
+        }
+    }
     return {
         type = "function",
         height = ROWS * ROW_H,
+        trackH = trackH,
+        thumbH = thumbH,
+        trackShape = VIDEOHELPER_DrawFilledRoundedRectCentered(null, 0, 0, 0, SW * 0.25, trackH, 0.5),
+        thumbShape = VIDEOHELPER_DrawFilledRoundedRectCentered(null, 0, 0, 0, SW * 0.25, thumbH, 0.5),
         entries = entries,
         n = n,
         sel = 0,
@@ -455,9 +469,9 @@ global REPLAYS_ListBody = function(entries, showLevel, key) {
         rowH = ROW_H,
         showLevel = showLevel,
         key = key,               // the level's: replays of another version of it are tagged
-        width = REPLAYS_POPUP_W - SW * 2.0,
-        rowShape = VIDEOHELPER_DrawFilledRoundedRectCentered(null, 0, 0, 0, REPLAYS_POPUP_W - SW * 2.0, ROW_H * 0.9, 0.15),
-        lineShape = VIDEOHELPER_DrawFilledRoundedRectCentered(null, 0, 0, 0, REPLAYS_POPUP_W - SW * 3.0, SW * 0.12, 0.5),
+        width = ROW_W,
+        rowShape = VIDEOHELPER_DrawFilledRoundedRectCentered(null, 0, 0, 0, ROW_W, ROW_H * 0.9, 0.15),
+        lineShape = VIDEOHELPER_DrawFilledRoundedRectCentered(null, 0, 0, 0, ROW_W - SW * 1.0, SW * 0.12, 0.5),
 
         selected = function() {
             if (this.n == 0) {
@@ -491,10 +505,10 @@ global REPLAYS_ListBody = function(entries, showLevel, key) {
             }
         },
 
-        // (a popup's function item draws from the popup's left edge: this centres it)
+        // (a popup's function item draws from the popup's left edge: this puts the rows against the left margin)
         draw = function(drawList) {
             drawList.pushMatrix();
-            drawList.translate(REPLAYS_POPUP_W / 2.0, 0);
+            drawList.translate(SW + this.width / 2.0, 0);
             this.drawRows(drawList);
             drawList.popMatrix();
         },
@@ -525,26 +539,9 @@ global REPLAYS_ListBody = function(entries, showLevel, key) {
                     drawList.popMatrix();
                 }
                 drawList.setColour("cory_brown");
-                local what = "";
-                if (this.showLevel) {
-                    FONTHELPER_SetBoldSmallFont(drawList);
-                    drawList.printUntranslated(left, left + this.width * 0.42, cy - text / 3.0, 0, e.level, text,
-                        TEXTALIGN_LEFT | TEXTCUTOFF_ELLIPSES);
-                    FONTHELPER_SetNormalSmallFont(drawList);
-                    drawList.printUntranslated(left + this.width * 0.44, right, cy - text / 3.0, 0,
-                        RECORDING_FormatTime(e.time) + "   " + e.notes + " notes", text, TEXTALIGN_LEFT);
-                } else {
-                    FONTHELPER_SetBoldSmallFont(drawList);
-                    drawList.printUntranslated(left, right, cy - text / 3.0, 0, RECORDING_FormatTime(e.time), text,
-                        TEXTALIGN_LEFT);
-                    FONTHELPER_SetNormalSmallFont(drawList);
-                    local who = "";
-                    if (?e.player) {
-                        who = e.player + "   ";
-                    }
-                    drawList.printUntranslated(left + this.width * 0.2, right, cy - text / 3.0, 0,
-                        e.notes + " notes   " + who, text, TEXTALIGN_LEFT);
-                }
+                // two lines to a row: the first says which and when, the second what it is
+                local y1 = cy + this.rowH * 0.22 - text / 3.0;
+                local y2 = cy - this.rowH * 0.22 - text / 3.0;
                 local tag = "";
                 if (?e.unfinished && e.unfinished) {
                     tag = "Unfinished";
@@ -555,19 +552,49 @@ global REPLAYS_ListBody = function(entries, showLevel, key) {
                     }
                     tag = tag + "Older version";
                 }
+                local timeText = RECORDING_FormatTime(e.time);
+                local dateW = this.width * 0.2;
+                // first line: which, and the platform at the right (the replays saved before it was kept don't have it)
+                FONTHELPER_SetNormalSmallFont(drawList);
+                if (?e.platform && ?MODCORE_GetPlatformName) {
+                    drawList.printUntranslated(right - dateW, right, y1, 0, MODCORE_GetPlatformName(e.platform), text,
+                        TEXTALIGN_RIGHT);
+                }
+                FONTHELPER_SetBoldSmallFont(drawList);
+                if (this.showLevel) {
+                    drawList.printUntranslated(left, right - dateW, y1, 0, e.level, text,
+                        TEXTALIGN_LEFT | TEXTCUTOFF_ELLIPSES);
+                } else {
+                    drawList.printUntranslated(left, right - dateW, y1, 0, timeText, text, TEXTALIGN_LEFT);
+                }
+                // second line: what it is, then the tags and the date at the right
+                FONTHELPER_SetNormalSmallFont(drawList);
+                local info = e.notes + " notes";
+                if (this.showLevel) {
+                    info = timeText + "   " + info;
+                } else if (?e.player) {
+                    info = info + "   " + e.player;
+                }
+                if (?e.current && e.current) {
+                    drawList.printUntranslated(right - dateW, right, y2, 0, "Current run", text, TEXTALIGN_RIGHT);
+                } else {
+                    drawList.printUntranslated(right - dateW, right, y2, 0, RECORDING_FormatDate(e.date), text,
+                        TEXTALIGN_RIGHT);
+                }
+                local infoRight = right - dateW;
                 if (tag != "") {
-                    local tagX = left + this.width * 0.5;
-                    if (this.showLevel) {
-                        tagX = left + this.width * 0.68;
-                    }
+                    infoRight = left + this.width * 0.4;
+                }
+                drawList.printUntranslated(left, infoRight, y2, 0, info, text, TEXTALIGN_LEFT | TEXTCUTOFF_ELLIPSES);
+                if (tag != "") {
                     FONTHELPER_SetBoldSmallFont(drawList);
                     drawList.setColour("cory_orange");
-                    drawList.printUntranslated(tagX, right, cy - text / 3.0, 0, tag, text, TEXTALIGN_LEFT);
+                    drawList.printUntranslated(infoRight + text * 0.5, right - dateW - text * 0.5, y2, 0, tag, text,
+                        TEXTALIGN_RIGHT | TEXTCUTOFF_ELLIPSES);
                     FONTHELPER_SetNormalSmallFont(drawList);
                     drawList.setColour("cory_brown");
                 }
                 if (?e.current && e.current) {
-                    drawList.printUntranslated(left, right, cy - text / 3.0, 0, "Current run", text, TEXTALIGN_RIGHT);
                     // a line between it and the saved ones
                     if (i + 1 < this.n && r + 1 < this.rows) {
                         drawList.pushMatrix();
@@ -577,19 +604,25 @@ global REPLAYS_ListBody = function(entries, showLevel, key) {
                         drawList.popMatrix();
                         drawList.setColour("cory_brown");
                     }
-                } else {
-                    drawList.printUntranslated(left, right, cy - text / 3.0, 0, RECORDING_FormatDate(e.date), text,
-                        TEXTALIGN_RIGHT);
                 }
             }
-            // more above, more below
-            FONTHELPER_SetNormalSmallFont(drawList);
-            drawList.setColour("cory_brown", 0.6);
-            if (this.first > 0) {
-                drawList.printUntranslated(left, right, this.rows * this.rowH - text * 0.5, 0, "...", text, TEXTALIGN_CENTER);
-            }
-            if (this.first + this.rows < this.n) {
-                drawList.printUntranslated(left, right, -text * 0.4, 0, "...", text, TEXTALIGN_CENTER);
+            // what is out of sight: a scrollbar
+            if (this.n > this.rows) {
+                local trackX = this.width / 2.0 + SW * 1.0;
+                local mid = this.rows * this.rowH / 2.0;
+                local top = mid + this.trackH / 2.0;
+                drawList.pushMatrix();
+                drawList.translate(trackX, mid);
+                drawList.setColour("cory_brown", 0.25);
+                drawList.drawShape(this.trackShape);
+                drawList.popMatrix();
+                local travel = this.trackH - this.thumbH;
+                local at = travel * this.first / (this.n - this.rows);
+                drawList.pushMatrix();
+                drawList.translate(trackX, top - this.thumbH / 2.0 - at);
+                drawList.setColour("cory_orange");
+                drawList.drawShape(this.thumbShape);
+                drawList.popMatrix();
             }
         },
     };
@@ -618,7 +651,7 @@ global REPLAYS_ShowList = function(key, level, context) {
             local all = {};
             all[0] = {
                 id = -1, current = true, run = run, key = run.key, level = run.level, time = run.time, notes = run.notes,
-                totalNotes = run.totalNotes, deaths = run.deaths, date = run.date, player = run.player, unfinished = true,
+                totalNotes = run.totalNotes, deaths = run.deaths, date = run.date, player = run.player, platform = run.platform, unfinished = true,
             };
             local n = tableCount(entries);
             for (i = 0; i < n; i += 1) {

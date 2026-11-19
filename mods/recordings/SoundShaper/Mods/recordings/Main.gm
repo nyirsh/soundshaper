@@ -997,6 +997,7 @@ if (!?RECORDING) {
                 deaths = replay.deaths,
                 date = replay.date,
                 player = replay.player,
+                platform = replay.platform,
                 where = replay.where,
                 size = RECORDING_DataSize(replay),
             };

@@ -1,14 +1,14 @@
 {
   "name": "Recordings",
   "id": "recordings",
-  "version": 2,
+  "version": 3,
   "author": "turecross321",
   "description": "Core mod for level run recordings!",
   "category": "library",
   "platforms": ["ps3", "psvita", "ps4", "rpcs3", "openegg"],
   "entities": [],
   "dependencies": ["mod-core"],
-  "changelog": "Update description",
+  "changelog": "Add platform to index file.",
   "exclude": ["tests"],
   "repositoryUrl": "https://gitlab.com/soundshaper/soundshaper"
 }
