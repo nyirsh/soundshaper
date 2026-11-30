@@ -4,7 +4,7 @@
 #include "psarc.h"
 
 /*
- * Mods are folders in the mods folder (ux0:data/soundshaper/ on the Vita), applied in the order of their names. Inside one, every file
+ * Mods are folders in the mods folder (ux0:data/soundshaper/ on the Vita, /dev_hdd0/soundshaper/ on the PS3), applied in the order of their names. Inside one, every file
  * is at the path it has in the game's archives: a plain file replaces the one there, or is added; a file ending in .edit changes part
  * of the one there (see edits.h). mod.json at its top is not a game file: it says what the mod is (name, id, version, author,
  * description, category, platforms, entities, and the mods it needs), and every mod has to have one, or it is listed but cannot be
@@ -23,8 +23,13 @@ enum
     MOD_PLATFORM_OPENEGG = 16 /* "openegg" */
 };
 
-/* The platform this app installs mods for: a mod not made for it cannot be installed */
+/* The platform this build installs mods for: a mod not made for it cannot be installed. The PS3's build defines SOUNDSHAPER_PS3; the
+   Vita's, and the host tests, are the Vita's */
+#ifdef SOUNDSHAPER_PS3
+#define MODS_THIS_PLATFORM MOD_PLATFORM_PS3
+#else
 #define MODS_THIS_PLATFORM MOD_PLATFORM_PSVITA
+#endif
 
 #define MOD_ID_LEN 64           /* the longest id, of a mod or an entity, with its NUL */
 #define MOD_MAX_ENTITIES 32
@@ -107,8 +112,12 @@ int mods_make_json(const mod_info *mods, int count, buf *out);
 int mods_write_installed(const char *path, const mod_info *mods, int count);
 
 /* The platform the mods are installed for, as mods.json says in "platform" (one of mod.json's "platforms"), so the game's
- * scripts know it where they can't tell themselves (RPCS3 and OpenEgg run the PS3's scripts). This app installs for the Vita. */
+ * scripts know it where they can't tell themselves (RPCS3 and OpenEgg run the PS3's scripts). Also what the server's list is asked for. */
+#ifdef SOUNDSHAPER_PS3
+#define MODS_PLATFORM "ps3"
+#else
 #define MODS_PLATFORM "psvita"
+#endif
 
 /* What made the mods.json, as it says in "generated_by": the app and its version (CMake gives it; a build without, just the app) */
 #ifdef SOUNDSHAPER_VERSION

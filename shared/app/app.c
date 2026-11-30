@@ -1,9 +1,7 @@
-#include <psp2/appmgr.h>
-#include <psp2/ctrl.h>
-#include <psp2/io/stat.h>
-#include <vita2d.h>
-
-#include <dirent.h>
+/*
+ * SoundShaper, the same on the Vita and the PS3: the mods folder's mods and the server's, chosen and installed into the game's rePatch
+ * folder. What differs between the consoles is under platform.h.
+ */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -11,40 +9,31 @@
 
 #include "http.h"
 #include "mods.h"
+#include "platform.h"
 #include "server.h"
 #include "text.h"
 
-#define MODS_ROOT "ux0:data/soundshaper"
+#define MODS_ROOT platform.mods_root
 #define BASE_NAME "game_data.psarc"
 #define PATCH_NAME "patch_data001.psarc"
+#define CONFIG_NAME "config.json" /* in the mods folder: a file, so the mods' list (folders only) leaves it out */
 #define INSTALLED_NAME "mods.json"
 #define LEGACY_INSTALLED_NAME "mods.txt" /* what earlier versions wrote there; removed when found */
 
-#define SS_USA_TITLEID "PCSA00003"
-#define SS_EU_TITLEID "PCSF00076"
-#define SS_ASIA_TITLEID "PCSD00027"
-#define SS_JP_TITLEID "PCSC00024"
+/* The copies of the game this console has (platform.h) */
+#define TITLES platform.titles
+#define TITLE_COUNT platform.title_count
+#define MAX_TITLES 8
 
-static const struct
-{
-    const char *id, *region;
-} TITLES[] = {
-    {SS_USA_TITLEID, "USA"},
-    {SS_EU_TITLEID, "Europe"},
-    {SS_ASIA_TITLEID, "Asia"},
-    {SS_JP_TITLEID, "Japan"},
-};
-#define TITLE_COUNT (int)(sizeof(TITLES) / sizeof(TITLES[0]))
-
-#define BACKGROUND RGBA8(214, 195, 159, 255)
-#define TEXT RGBA8(75, 58, 52, 255)
-#define MUTED RGBA8(148, 130, 125, 255)
-#define SELECTION RGBA8(75, 58, 52, 255)
+#define BACKGROUND RGB(214, 195, 159)
+#define TEXT RGB(75, 58, 52)
+#define MUTED RGB(148, 130, 125)
+#define SELECTION RGB(75, 58, 52)
 #define SELECTED_TEXT BACKGROUND
-#define SELECTED_FOLDER RGBA8(168, 150, 120, 255)
-#define GOOD RGBA8(40, 125, 145, 255)
-#define BAD RGBA8(218, 87, 81, 255)
-#define CHANGED RGBA8(150, 118, 25, 255)
+#define SELECTED_FOLDER RGB(168, 150, 120)
+#define GOOD RGB(40, 125, 145)
+#define BAD RGB(218, 87, 81)
+#define CHANGED RGB(150, 118, 25)
 
 /* The selected mod's author, version and description, in a panel of its own above the notes */
 #define DESC_SIZE 16
@@ -62,26 +51,22 @@ static int exists(const char *path)
 
 /* ---- The copies of the game ---- */
 
-static int installed_titles[TITLE_COUNT], title_count, current = -1;
+static int installed_titles[MAX_TITLES], title_count, current = -1;
 static int choosing, chooser_selected;
 
 static const char *game_id(void) { return TITLES[installed_titles[current]].id; }
 
 static void installed_list_path(const char *id, char *out, size_t len)
 {
-    snprintf(out, len, "ux0:rePatch/%s/" INSTALLED_NAME, id);
+    snprintf(out, len, "%s/%s/" INSTALLED_NAME, platform.repatch_root, id);
 }
 
 static void find_games(void)
 {
     title_count = 0;
-    for (int i = 0; i < TITLE_COUNT; i++)
-    {
-        char path[64];
-        snprintf(path, sizeof(path), "ux0:app/%s", TITLES[i].id);
-        if (exists(path))
+    for (int i = 0; i < TITLE_COUNT && title_count < MAX_TITLES; i++)
+        if (platform_game_installed(TITLES[i].id))
             installed_titles[title_count++] = i;
-    }
 }
 
 /* ---- The mods ---- */
@@ -363,7 +348,7 @@ static int online_newer(const server_mod *s, int local)
 
 /* The bar at the bottom of the screen (544 high), and what is drawn in it */
 #define BAR_Y 509
-#define BAR RGBA8(75, 58, 52, 255)
+#define BAR RGB(75, 58, 52)
 #define BAR_TEXT BACKGROUND
 
 /* Notes on the main screen, such as installed mods that are gone: just above the bar, when there are any */
@@ -446,7 +431,7 @@ static int is_key(glyph g) { return g == GLYPH_START || g == GLYPH_SELECT || g =
 
 static const char *key_name(glyph g)
 {
-    return g == GLYPH_START ? "START" : g == GLYPH_SELECT ? "SELECT" : g == GLYPH_L ? "L" : "R";
+    return g == GLYPH_START ? "START" : g == GLYPH_SELECT ? "SELECT" : g == GLYPH_L ? platform.l_name : platform.r_name;
 }
 
 static int key_width(glyph g) { return text_width(KEY_SIZE, key_name(g)) + 14; }
@@ -464,58 +449,58 @@ static void draw_glyph(int x, int y, glyph g, unsigned c, unsigned under)
     {
         /* Its name, in the colour under it, on a key cap with rounded corners */
         int w = key_width(g), h = 20, top = y + 8 - h / 2;
-        vita2d_draw_rectangle(x + 2, top, w - 4, h, c);
-        vita2d_draw_rectangle(x, top + 2, w, h - 4, c);
-        vita2d_draw_rectangle(x + 1, top + 1, w - 2, h - 2, c);
+        gfx_rect(x + 2, top, w - 4, h, c);
+        gfx_rect(x, top + 2, w, h - 4, c);
+        gfx_rect(x + 1, top + 1, w - 2, h - 2, c);
         text_draw(x + 7, text_centred_baseline(y + 8, KEY_SIZE), under, KEY_SIZE, key_name(g));
     }
     else if (g == GLYPH_CROSS)
     {
         for (int i = 0; i < 13; i++)
         {
-            vita2d_draw_rectangle(x + 1 + i, y + 1 + i, 2, 2, c);
-            vita2d_draw_rectangle(x + 13 - i, y + 1 + i, 2, 2, c);
+            gfx_rect(x + 1 + i, y + 1 + i, 2, 2, c);
+            gfx_rect(x + 13 - i, y + 1 + i, 2, 2, c);
         }
     }
     else if (g == GLYPH_CIRCLE)
     {
-        vita2d_draw_fill_circle(x + 8, y + 8, 7, c);
-        vita2d_draw_fill_circle(x + 8, y + 8, 5, under);
+        gfx_circle(x + 8, y + 8, 7, c);
+        gfx_circle(x + 8, y + 8, 5, under);
     }
     else if (g == GLYPH_SQUARE)
     {
-        vita2d_draw_rectangle(x + 2, y + 2, 12, 2, c);
-        vita2d_draw_rectangle(x + 2, y + 12, 12, 2, c);
-        vita2d_draw_rectangle(x + 2, y + 2, 2, 12, c);
-        vita2d_draw_rectangle(x + 12, y + 2, 2, 12, c);
+        gfx_rect(x + 2, y + 2, 12, 2, c);
+        gfx_rect(x + 2, y + 12, 12, 2, c);
+        gfx_rect(x + 2, y + 2, 2, 12, c);
+        gfx_rect(x + 12, y + 2, 2, 12, c);
     }
     else if (g == GLYPH_TRIANGLE)
     {
         /* Its outline: two sides of 2-pixel steps from the top, and the base */
         for (int i = 0; i < 12; i++)
         {
-            vita2d_draw_rectangle(x + 7 - i / 2, y + 1 + i, 2, 2, c);
-            vita2d_draw_rectangle(x + 7 + i / 2, y + 1 + i, 2, 2, c);
+            gfx_rect(x + 7 - i / 2, y + 1 + i, 2, 2, c);
+            gfx_rect(x + 7 + i / 2, y + 1 + i, 2, 2, c);
         }
-        vita2d_draw_rectangle(x + 1, y + 12, 14, 2, c);
+        gfx_rect(x + 1, y + 12, 14, 2, c);
     }
     else if (g == GLYPH_DPAD)
     {
-        vita2d_draw_rectangle(x + 6, y + 1, 4, 14, c);
-        vita2d_draw_rectangle(x + 1, y + 6, 14, 4, c);
+        gfx_rect(x + 6, y + 1, 4, 14, c);
+        gfx_rect(x + 1, y + 6, 14, 4, c);
     }
     else if (g == GLYPH_STICK)
     {
-        vita2d_draw_fill_circle(x + 8, y + 8, 7, c);
-        vita2d_draw_fill_circle(x + 8, y + 8, 5, under);
-        vita2d_draw_fill_circle(x + 8, y + 8, 3, c);
+        gfx_circle(x + 8, y + 8, 7, c);
+        gfx_circle(x + 8, y + 8, 5, under);
+        gfx_circle(x + 8, y + 8, 3, c);
     }
 }
 
 /* The bar at the bottom: each control's button, then what it does */
 static void draw_bar(const hint *hints, int count)
 {
-    vita2d_draw_rectangle(0, BAR_Y, 960, 544 - BAR_Y, BAR);
+    gfx_rect(0, BAR_Y, 960, 544 - BAR_Y, BAR);
     int x = 28;
     for (int i = 0; i < count; i++)
     {
@@ -536,12 +521,12 @@ static void draw_bar(const hint *hints, int count)
 static void draw_card(int x, int y, int w, int h, unsigned c)
 {
     const int r = 10;
-    vita2d_draw_rectangle(x + r, y, w - 2 * r, h, c);
-    vita2d_draw_rectangle(x, y + r, w, h - 2 * r, c);
-    vita2d_draw_fill_circle(x + r, y + r, r, c);
-    vita2d_draw_fill_circle(x + w - r, y + r, r, c);
-    vita2d_draw_fill_circle(x + r, y + h - r, r, c);
-    vita2d_draw_fill_circle(x + w - r, y + h - r, r, c);
+    gfx_rect(x + r, y, w - 2 * r, h, c);
+    gfx_rect(x, y + r, w, h - 2 * r, c);
+    gfx_circle(x + r, y + r, r, c);
+    gfx_circle(x + w - r, y + r, r, c);
+    gfx_circle(x + r, y + h - r, r, c);
+    gfx_circle(x + w - r, y + h - r, r, c);
 }
 
 /* How an install ended, as a mark in an 18-pixel square at x, y: a tick, a cross, an exclamation mark, or > while it runs */
@@ -550,22 +535,22 @@ static void draw_mark(int x, int y, int state, unsigned c)
     if (state == TASK_DONE)
     {
         for (int i = 0; i < 6; i++)
-            vita2d_draw_rectangle(x + i, y + 8 + i, 3, 3, c);
+            gfx_rect(x + i, y + 8 + i, 3, 3, c);
         for (int i = 0; i < 13; i++)
-            vita2d_draw_rectangle(x + 5 + i, y + 13 - i, 3, 3, c);
+            gfx_rect(x + 5 + i, y + 13 - i, 3, 3, c);
     }
     else if (state == TASK_FAILED)
     {
         for (int i = 0; i < 15; i++)
         {
-            vita2d_draw_rectangle(x + i, y + i, 3, 3, c);
-            vita2d_draw_rectangle(x + 14 - i, y + i, 3, 3, c);
+            gfx_rect(x + i, y + i, 3, 3, c);
+            gfx_rect(x + 14 - i, y + i, 3, 3, c);
         }
     }
     else if (state == TASK_WARNING)
     {
-        vita2d_draw_rectangle(x + 7, y, 4, 11, c);
-        vita2d_draw_rectangle(x + 7, y + 14, 4, 4, c);
+        gfx_rect(x + 7, y, 4, 11, c);
+        gfx_rect(x + 7, y + 14, 4, 4, c);
     }
     else
     {
@@ -589,7 +574,7 @@ static void draw_header(void)
 static void draw_task(void)
 {
     text_draw(30, 116, TEXT, 23, task_title);
-    draw_card(28, 135, 904, 306, RGBA8(199, 179, 142, 255));
+    draw_card(28, 135, 904, 306, RGB(199, 179, 142));
     int first = task_count > TASK_VISIBLE ? task_count - TASK_VISIBLE : 0;
     for (int i = first; i < task_count; i++)
         text_draw(48, 163 + (i - first) * 26, task_colors[i], TASK_SIZE, task_lines[i]);
@@ -600,7 +585,9 @@ static void draw_task(void)
     draw_mark(30, STATUS_MIDDLE - 9, task_state, tone);
     text_draw(60, text_centred_baseline(STATUS_MIDDLE, STATUS_SIZE), tone, STATUS_SIZE, task_status);
 
-    static const hint waiting = {GLYPH_NONE, GLYPH_NONE, "Please wait and keep your Vita turned on."};
+    static char wait_text[64];
+    snprintf(wait_text, sizeof(wait_text), "Please wait and keep your %s turned on.", platform.name);
+    const hint waiting = {GLYPH_NONE, GLYPH_NONE, wait_text};
     static const hint back = {GLYPH_CIRCLE, GLYPH_NONE, "Back"};
     draw_bar(task_state == TASK_RUNNING ? &waiting : &back, 1);
 }
@@ -623,7 +610,7 @@ static mod_info details_info;                     /* what it shows of it */
 static char details_version_note[64];             /* after its version: which version is installed or downloaded, when another */
 static char details_lines[DETAILS_LINES][DESC_LINE_LEN];
 static unsigned details_colors[DETAILS_LINES];
-static vita2d_texture *details_texture;
+static gfx_image *details_texture;
 static char details_note[160]; /* why the screenshot is not shown, when it is not */
 
 /* Text wrapped onto the details' lines, in a colour */
@@ -644,9 +631,7 @@ static void details_free_texture(void)
 {
     if (details_texture)
     {
-        /* Not while the GPU may still be drawing it */
-        vita2d_wait_rendering_done();
-        vita2d_free_texture(details_texture);
+        gfx_image_free(details_texture);
         details_texture = 0;
     }
 }
@@ -654,10 +639,8 @@ static void details_free_texture(void)
 /* A screenshot loaded from its bytes: PNG and JPEG, by what they start with; WebP and others are said, not shown */
 static void details_decode(const unsigned char *data, size_t len, const char *name)
 {
-    if (len >= 8 && memcmp(data, "\x89PNG\r\n\x1a\n", 8) == 0)
-        details_texture = vita2d_load_PNG_buffer(data);
-    else if (len >= 3 && data[0] == 0xFF && data[1] == 0xD8 && data[2] == 0xFF)
-        details_texture = vita2d_load_JPEG_buffer(data, len);
+    if ((len >= 8 && memcmp(data, "\x89PNG\r\n\x1a\n", 8) == 0) || (len >= 3 && data[0] == 0xFF && data[1] == 0xD8 && data[2] == 0xFF))
+        details_texture = gfx_image_load(data, len);
     else if (len >= 12 && memcmp(data, "RIFF", 4) == 0 && memcmp(data + 8, "WEBP", 4) == 0)
     {
         snprintf(details_note, sizeof(details_note), "WebP images can't be shown here, only on the website.");
@@ -847,13 +830,13 @@ static void draw_details(void)
     if (m->screenshot_count)
     {
         int top = SHOT_Y + 18;
-        draw_card(SHOT_X, top, SHOT_W, SHOT_H, RGBA8(199, 179, 142, 255));
+        draw_card(SHOT_X, top, SHOT_W, SHOT_H, RGB(199, 179, 142));
         if (details_texture)
         {
             /* As big as fits, keeping its shape, in the middle of the card */
-            float w = vita2d_texture_get_width(details_texture), h = vita2d_texture_get_height(details_texture);
+            float w = gfx_image_width(details_texture), h = gfx_image_height(details_texture);
             float scale = SHOT_W / w < SHOT_H / h ? SHOT_W / w : SHOT_H / h;
-            vita2d_draw_texture_scale(details_texture, SHOT_X + (SHOT_W - w * scale) / 2, top + (SHOT_H - h * scale) / 2, scale, scale);
+            gfx_image_draw(details_texture, SHOT_X + (SHOT_W - w * scale) / 2, top + (SHOT_H - h * scale) / 2, scale);
         }
         else
         {
@@ -952,8 +935,7 @@ static int bar_width(const hint *hints, int count)
 
 static void draw(void)
 {
-    vita2d_start_drawing();
-    vita2d_clear_screen();
+    gfx_begin(BACKGROUND);
     draw_header();
 
     if (task_open)
@@ -963,8 +945,15 @@ static void draw(void)
     else if (title_count == 0)
     {
         text_draw(30, 90, BAD, 20, "Sound Shapes is not installed.");
-        text_draw(30, 116, MUTED, 17,
-                  "Looked for " SS_USA_TITLEID ", " SS_EU_TITLEID ", " SS_ASIA_TITLEID " and " SS_JP_TITLEID " in ux0:app.");
+        char looked[200] = "Looked for ";
+        for (int i = 0; i < TITLE_COUNT; i++)
+        {
+            size_t used = strlen(looked);
+            snprintf(looked + used, sizeof(looked) - used, "%s%s", i == 0 ? "" : i + 1 == TITLE_COUNT ? " and " : ", ", TITLES[i].id);
+        }
+        size_t used = strlen(looked);
+        snprintf(looked + used, sizeof(looked) - used, " in %s.", platform.games_place);
+        text_draw(30, 116, MUTED, 17, looked);
         draw_bar(0, 0);
     }
     else if (choosing)
@@ -976,7 +965,7 @@ static void draw(void)
             char path[128];
             installed_list_path(id, path, sizeof(path));
             if (i == chooser_selected)
-                vita2d_draw_rectangle(22, 116 + i * 28 - 20, 916, 27, SELECTION);
+                gfx_rect(22, 116 + i * 28 - 20, 916, 27, SELECTION);
             text_drawf(30, 116 + i * 28, i == chooser_selected ? SELECTED_TEXT : TEXT, 20, "%s (%s)%s",
                        TITLES[installed_titles[i]].region, id, exists(path) ? "   mods installed" : "");
         }
@@ -992,7 +981,7 @@ static void draw(void)
         int y = LIST_TOP, rows = visible_rows(), total = row_count();
         if (total == 0)
         {
-            text_draw(30, y, MUTED, 20, "No mods: put each in a folder of its own in " MODS_ROOT "/");
+            text_drawf(30, y, MUTED, 20, "No mods: put each in a folder of its own in %s/", MODS_ROOT);
             text_draw(30, y + ROW_HEIGHT, MUTED, 17, "Every mod needs a mod.json: name, id, version, author, description, category, platforms, entities.");
             if (online_loading)
                 text_draw(30, y + 2 * ROW_HEIGHT, MUTED, 17, "Getting the mods on the server...");
@@ -1000,10 +989,10 @@ static void draw(void)
         for (int i = scroll; i < total && i < scroll + rows; i++, y += ROW_HEIGHT)
         {
             if (i == selected)
-                vita2d_draw_rectangle(22, y - 20, 916, 26, SELECTION);
+                gfx_rect(22, y - 20, 916, 26, SELECTION);
             /* A line between the mods folder's mods and the server's, above the first of the server's */
             if (i == mod_count && i > scroll && i != selected && i - 1 != selected)
-                vita2d_draw_rectangle(22, y - 21, 916, 1, MUTED);
+                gfx_rect(22, y - 21, 916, 1, MUTED);
             int o = row_online(i);
             if (o >= 0)
             {
@@ -1055,13 +1044,13 @@ static void draw(void)
         int top = BAR_Y - 6 - (notes ? notes * NOTE_HEIGHT + 8 : 0) - DESC_PANEL;
         if (total && row_online(selected) >= 0)
         {
-            vita2d_draw_rectangle(22, top, 916, 1, MUTED);
+            gfx_rect(22, top, 916, 1, MUTED);
             draw_online_panel(&online[row_online(selected)], top);
         }
         else if (mod_count && selected < mod_count)
         {
             const mod_info *m = &mods[selected];
-            vita2d_draw_rectangle(22, top, 916, 1, MUTED);
+            gfx_rect(22, top, 916, 1, MUTED);
             if (m->valid)
             {
                 char lines[DESC_LINES][DESC_LINE_LEN];
@@ -1134,8 +1123,7 @@ static void draw(void)
         draw_bar(hints, n);
     }
 
-    vita2d_end_drawing();
-    vita2d_swap_buffers();
+    gfx_end();
 }
 
 /* A line: in the install screen's list while it is open, else in the main screen's notes */
@@ -1186,7 +1174,7 @@ static void finish(int state, const char *status)
 
 /* ---- Getting mods from the server ---- */
 
-/* Every PS Vita mod the server has, by name, a page at a time, listed under the mods folder's; what went wrong, said in the notes */
+/* Every mod the server has for this console, by name, a page at a time, listed under the mods folder's; what went wrong, said in the notes */
 static void load_online(void)
 {
     online_loading = 1;
@@ -1202,8 +1190,8 @@ static void load_online(void)
     {
         char path[256];
         int status, next = -1;
-        snprintf(path, sizeof(path), SERVER_API "/mods?platform=psvita&orderBy=name&descending=false&count=%d&from=%d", SERVER_PAGE_SIZE,
-                 from);
+        snprintf(path, sizeof(path), SERVER_API "/mods?platform=" MODS_PLATFORM "&orderBy=name&descending=false&count=%d&from=%d",
+                 SERVER_PAGE_SIZE, from);
         if (http_get(path, &answer, &status, 0, 0, err, sizeof(err)) < 0)
         {
             snprintf(why, sizeof(why), "%s", err);
@@ -1223,7 +1211,7 @@ static void load_online(void)
     online_loading = 0;
 
     /* The server's mods out of the list, as they could not be had; the mods folder's still there */
-    const char *host = strstr(SERVER_URL, "://") ? strstr(SERVER_URL, "://") + 3 : SERVER_URL;
+    const char *host = strstr(server_url, "://") ? strstr(server_url, "://") + 3 : server_url;
     if (why[0])
     {
         free(got);
@@ -1449,16 +1437,10 @@ static int find_archive(const char *folder, const char *relative, const char *na
     return result;
 }
 
-/* The game's data as the system decrypts it: app_path alone, or with its patch over it */
-static int mount(const char *app_path, const char *patch_path, char *point)
+/* What the console says as it opens the game's data */
+static void say_platform(int bad, const char *message)
 {
-    memset(point, 0, 16);
-    int r = sceAppMgrGameDataMount(app_path, patch_path, NULL, point);
-    char message[160];
-    snprintf(message, sizeof(message), "Mounting %s%s%s: %s (0x%08X)", app_path, patch_path ? " + " : "", patch_path ? patch_path : "",
-             r >= 0 ? point : "failed", (unsigned)r);
-    say_in(r >= 0 ? TEXT : BAD, message);
-    return r;
+    say_in(bad ? BAD : TEXT, message);
 }
 
 /* Whether a file is named as an archive is: SoundShaper's own may be the game's two, or another patch archive */
@@ -1524,7 +1506,7 @@ static int remove_archives(const char *folder, const char *relative, int depth)
 static void remove_legacy_list(const char *id)
 {
     char path[128];
-    snprintf(path, sizeof(path), "ux0:rePatch/%s/" LEGACY_INSTALLED_NAME, id);
+    snprintf(path, sizeof(path), "%s/%s/" LEGACY_INSTALLED_NAME, platform.repatch_root, id);
     if (exists(path))
         remove(path);
 }
@@ -1533,7 +1515,7 @@ static void remove_legacy_list(const char *id)
 static void remove_installed(const char *id)
 {
     char folder[128], list[128];
-    snprintf(folder, sizeof(folder), "ux0:rePatch/%s", id);
+    snprintf(folder, sizeof(folder), "%s/%s", platform.repatch_root, id);
     int removed = remove_archives(folder, "", 2);
     installed_list_path(id, list, sizeof(list));
     if (exists(list))
@@ -1614,17 +1596,16 @@ static void install(void)
     const char *id = game_id();
     char repatch_folder[128];
     int stashed = 0, replaced = 0;
-    snprintf(repatch_folder, sizeof(repatch_folder), "ux0:rePatch/%s", id);
-    char app[128], patch[128], merged[16] = {0}, app_point[16] = {0}, patch_point[16] = {0};
+    snprintf(repatch_folder, sizeof(repatch_folder), "%s/%s", platform.repatch_root, id);
+    game_data data;
+    int opened = 0;
     char base_rel[256] = "", patch_rel[256] = "", base_file[512], patch_file[512], out[512], tmp[520], list[128], err[512];
     psarc base, patch_archive;
     int have_base = 0, have_patch = 0;
     memset(&base, 0, sizeof(base));
     memset(&patch_archive, 0, sizeof(patch_archive));
-    snprintf(app, sizeof(app), "ux0:app/%s", id);
-    snprintf(patch, sizeof(patch), "ux0:patch/%s", id);
+    memset(&data, 0, sizeof(data));
     installed_list_path(id, list, sizeof(list));
-    int patched = exists(patch);
 
     /* The install screen, until the install ends and O goes back */
     task_title = "Installing mods";
@@ -1651,24 +1632,14 @@ static void install(void)
         say_in(TEXT, "Setting the installed mods aside, to read the game's own files");
     stashed = 1;
 
-    /* Both at once, which shows the patch's files over the game's; or each on its own */
-    const char *base_point = 0, *patch_point_used = 0;
-    if (patched && mount(app, patch, merged) >= 0)
+    /* The game's data, as the console has it: its own folder, and its update's */
+    if (platform_game_open(id, &data, say_platform, err, sizeof(err)) < 0)
     {
-        base_point = patch_point_used = merged;
-    }
-    else
-    {
-        if (mount(app, NULL, app_point) >= 0)
-            base_point = app_point;
-        if (patched && mount(patch, NULL, patch_point) >= 0)
-            patch_point_used = patch_point;
-    }
-    if (!base_point && !patch_point_used)
-    {
-        finish(TASK_FAILED, "The game's data could not be read. Is unsafe homebrew enabled in HENkaku's settings?");
+        finish(TASK_FAILED, err);
         goto done;
     }
+    opened = 1;
+    const char *base_point = data.base[0] ? data.base : 0, *patch_point_used = data.patch[0] ? data.patch : 0;
 
     if (base_point && find_archive(base_point, "", BASE_NAME, base_rel, sizeof(base_rel), 2) == 0)
     {
@@ -1725,13 +1696,15 @@ static void install(void)
         }
     }
     if (only_changes)
-        snprintf(out, sizeof(out), "ux0:rePatch/%s/%.*s%s%s", id, dir_len, target_rel, dir_len ? "/" : "", out_name);
+        snprintf(out, sizeof(out), "%s/%s/%.*s%s%s", platform.repatch_root, id, dir_len, target_rel, dir_len ? "/" : "", out_name);
     else
-        snprintf(out, sizeof(out), "ux0:rePatch/%s/%s", id, target_rel);
+        snprintf(out, sizeof(out), "%s/%s/%s", platform.repatch_root, id, target_rel);
     snprintf(tmp, sizeof(tmp), "%s.tmp", out);
     if (make_parents(out) < 0)
     {
-        finish(TASK_FAILED, "ux0:rePatch could not be made.");
+        char message[160];
+        snprintf(message, sizeof(message), "%s could not be made.", platform.repatch_root);
+        finish(TASK_FAILED, message);
         goto done;
     }
 
@@ -1772,12 +1745,8 @@ done:
         psarc_close(&base);
     if (have_patch)
         psarc_close(&patch_archive);
-    if (merged[0])
-        sceAppMgrUmount(merged);
-    if (app_point[0])
-        sceAppMgrUmount(app_point);
-    if (patch_point[0])
-        sceAppMgrUmount(patch_point);
+    if (opened)
+        platform_game_close(&data);
     /* What was set aside goes once something has taken its place, else it is back as it was */
     if (stashed)
         stash(repatch_folder, "", 2, replaced ? STASH_DISCARD : STASH_RESTORE);
@@ -1795,13 +1764,11 @@ static void choose_game(int index)
 
 int main(void)
 {
-    vita2d_init();
-    vita2d_set_clear_color(BACKGROUND);
-    text_init();
-    sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG);
-
-    sceIoMkdir("ux0:data", 0777);
-    sceIoMkdir(MODS_ROOT, 0777);
+    if (platform_init() < 0)
+        return 1;
+    char config[256];
+    snprintf(config, sizeof(config), "%s/" CONFIG_NAME, MODS_ROOT);
+    server_load_config(config);
     find_games();
     if (title_count == 1)
         choose_game(0);
@@ -1810,13 +1777,10 @@ int main(void)
     if (title_count)
         load_online();
 
-    SceCtrlData pad;
     unsigned last = 0;
-    for (;;)
+    while (!platform_exit_requested())
     {
-        sceCtrlPeekBufferPositive(0, &pad, 1);
-        /* The left stick pushed up or down is the D-pad's up or down */
-        unsigned buttons = pad.buttons | (pad.ly < 50 ? SCE_CTRL_UP : 0) | (pad.ly > 205 ? SCE_CTRL_DOWN : 0);
+        unsigned buttons = platform_buttons();
         unsigned pressed = buttons & ~last;
         last = buttons;
 
@@ -1824,7 +1788,7 @@ int main(void)
         if (task_open)
         {
             /* O goes back to the mods, once the install has ended */
-            if (task_state != TASK_RUNNING && (pressed & SCE_CTRL_CIRCLE))
+            if (task_state != TASK_RUNNING && (pressed & BUTTON_CIRCLE))
                 task_open = 0;
         }
         else if (title_count == 0)
@@ -1833,28 +1797,28 @@ int main(void)
         }
         else if (choosing)
         {
-            if ((pressed & SCE_CTRL_DOWN) && chooser_selected + 1 < title_count)
+            if ((pressed & BUTTON_DOWN) && chooser_selected + 1 < title_count)
                 chooser_selected++;
-            if ((pressed & SCE_CTRL_UP) && chooser_selected > 0)
+            if ((pressed & BUTTON_UP) && chooser_selected > 0)
                 chooser_selected--;
-            if (pressed & SCE_CTRL_CROSS)
+            if (pressed & BUTTON_CROSS)
                 choose_game(chooser_selected);
         }
         else if (details_open)
         {
-            if (pressed & SCE_CTRL_CIRCLE)
+            if (pressed & BUTTON_CIRCLE)
                 close_details();
-            if ((pressed & SCE_CTRL_DOWN) && details_scroll + DETAILS_VISIBLE < details_line_count)
+            if ((pressed & BUTTON_DOWN) && details_scroll + DETAILS_VISIBLE < details_line_count)
                 details_scroll++;
-            if ((pressed & SCE_CTRL_UP) && details_scroll > 0)
+            if ((pressed & BUTTON_UP) && details_scroll > 0)
                 details_scroll--;
             int shots = details_info.screenshot_count;
-            if (shots > 1 && (pressed & (SCE_CTRL_RTRIGGER | SCE_CTRL_R1 | SCE_CTRL_RIGHT)))
+            if (shots > 1 && (pressed & (BUTTON_R | BUTTON_RIGHT)))
             {
                 details_shot = (details_shot + 1) % shots;
                 details_load_shot();
             }
-            if (shots > 1 && (pressed & (SCE_CTRL_LTRIGGER | SCE_CTRL_L1 | SCE_CTRL_LEFT)))
+            if (shots > 1 && (pressed & (BUTTON_L | BUTTON_LEFT)))
             {
                 details_shot = (details_shot + shots - 1) % shots;
                 details_load_shot();
@@ -1863,9 +1827,9 @@ int main(void)
         else
         {
             int total = row_count();
-            if ((pressed & SCE_CTRL_DOWN) && selected + 1 < total)
+            if ((pressed & BUTTON_DOWN) && selected + 1 < total)
                 selected++;
-            if ((pressed & SCE_CTRL_UP) && selected > 0)
+            if ((pressed & BUTTON_UP) && selected > 0)
                 selected--;
             /* The chosen row kept in view, and no empty rows at the end while there are mods above */
             int rows = visible_rows();
@@ -1877,30 +1841,31 @@ int main(void)
                 scroll = total > rows ? total - rows : 0;
             int online_row = total ? row_online(selected) : -1, update = total ? row_update(selected) : -1;
             /* X: chooses one of the mods folder's, or downloads one of the server's */
-            if ((pressed & SCE_CTRL_CROSS) && online_row >= 0)
+            if ((pressed & BUTTON_CROSS) && online_row >= 0)
                 download_online(online_row);
-            else if ((pressed & SCE_CTRL_CROSS) && selected < mod_count && mods[selected].valid)
+            else if ((pressed & BUTTON_CROSS) && selected < mod_count && mods[selected].valid)
                 toggle(selected);
-            else if ((pressed & SCE_CTRL_TRIANGLE) && online_row >= 0)
+            else if ((pressed & BUTTON_TRIANGLE) && online_row >= 0)
                 open_online_details(online_row);
-            else if ((pressed & SCE_CTRL_TRIANGLE) && selected < mod_count && mods[selected].valid)
+            else if ((pressed & BUTTON_TRIANGLE) && selected < mod_count && mods[selected].valid)
                 open_details(selected);
             /* R: the server's newer version of one of the mods folder's */
-            else if ((pressed & (SCE_CTRL_RTRIGGER | SCE_CTRL_R1)) && update >= 0)
+            else if ((pressed & (BUTTON_R)) && update >= 0)
                 download_online(update);
-            else if (pressed & SCE_CTRL_SELECT)
+            else if (pressed & BUTTON_SELECT)
             {
                 load_mods(1);
                 load_online();
             }
-            else if ((pressed & SCE_CTRL_SQUARE) && title_count > 1)
+            else if ((pressed & BUTTON_SQUARE) && title_count > 1)
             {
                 chooser_selected = current;
                 choosing = 1;
             }
-            else if ((pressed & SCE_CTRL_START) && changed())
+            else if ((pressed & BUTTON_START) && changed())
                 install();
         }
         draw();
     }
+    return 0;
 }

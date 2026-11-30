@@ -1,9 +1,13 @@
+# Builds: psv/build, ps3/build (with its downloaded dependencies), build/ (the host tool)
+build/
 CMakeFiles/
 CMakeCache.txt
 cmake_install.cmake
-Makefile
 *.suprx
 *.suprx.out
 *.velf
 .vscode
-build/
+__pycache__/
+# Local settings (the consoles' addresses), and what the console commands bring back
+.env
+/fetched/

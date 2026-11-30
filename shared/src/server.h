@@ -11,11 +11,21 @@
  * does not need the Vita: what the API's answers say, and putting a downloaded mod in the mods folder. http.h gets them.
  */
 
-/* The official server */
-#define SERVER_URL "https://sound.ture.fish"
+/* The official server: the one config.json names when the app makes it */
+#define SERVER_DEFAULT_URL "https://sound.ture.fish"
 #define SERVER_API "/api/v1"
 /* The most mods the server gives in one page */
 #define SERVER_PAGE_SIZE 100
+
+/* The server the app talks to (no '/' at the end): SERVER_DEFAULT_URL until server_load_config says otherwise */
+extern char server_url[256];
+
+/*
+ * Reads the config file at path, a JSON object whose "server" is the server's URL (e.g. {"server": "https://sound.ture.fish"}), into
+ * server_url. When there is no such file, it is made with SERVER_DEFAULT_URL in it. When it cannot be read or has no usable "server",
+ * server_url stays SERVER_DEFAULT_URL and the file is left as it is. 0, or -1 when the default was kept for one of those reasons.
+ */
+int server_load_config(const char *path);
 
 /* A mod on the server, at its latest version: ApiModBriefResponse */
 typedef struct

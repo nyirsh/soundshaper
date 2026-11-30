@@ -13,6 +13,57 @@
 /* Where a download is unpacked before it takes its folder's place: a dot folder, which the mods' list leaves out */
 #define UNPACK_FOLDER ".download"
 
+char server_url[256] = SERVER_DEFAULT_URL;
+
+int server_load_config(const char *path)
+{
+    struct stat st;
+    if (stat(path, &st) != 0) {
+        /* First launch: the file made, with the official server */
+        if (make_parents(path) == 0) {
+            FILE *f = fopen(path, "wb");
+            if (f) {
+                fprintf(f, "{\n    \"server\": \"%s\"\n}\n", SERVER_DEFAULT_URL);
+                fclose(f);
+            }
+        }
+        return 0;
+    }
+    buf text = {0};
+    if (read_file(path, &text) < 0) {
+        buf_free(&text);
+        return -1;
+    }
+    char url[sizeof(server_url)] = "";
+    json_cursor c;
+    json_init(&c, text.data, text.len);
+    if (json_expect(&c, '{') == 0 && json_peek(&c) != '}') {
+        for (;;) {
+            char key[64];
+            if (json_string(&c, key, sizeof(key)) < 0 || json_expect(&c, ':') < 0) break;
+            if (strcmp(key, "server") == 0 && json_peek(&c) == '"') {
+                if (json_string(&c, url, sizeof(url)) < 0) url[0] = 0;
+            } else if (json_skip_value(&c) < 0)
+                break;
+            if (json_peek(&c) != ',') break;
+            c.p++;
+        }
+    }
+    buf_free(&text);
+    /* Trimmed of white space and of any '/' at the end, as paths are put after it */
+    char *start = url;
+    while (*start == ' ' || *start == '\t') start++;
+    size_t len = strlen(start);
+    while (len && (start[len - 1] == '/' || start[len - 1] == ' ' || start[len - 1] == '\t')) start[--len] = 0;
+    if (!len) return -1;
+    /* A bare host is taken as HTTPS */
+    if (strncmp(start, "http://", 7) == 0 || strncmp(start, "https://", 8) == 0)
+        snprintf(server_url, sizeof(server_url), "%s", start);
+    else
+        snprintf(server_url, sizeof(server_url), "https://%s", start);
+    return 0;
+}
+
 /*
  * Each field of the object at the cursor: on calls field(c, key, ctx) with the cursor at its value, which it reads or skips. 0, or -1
  * when it is not well-formed (or on says so).

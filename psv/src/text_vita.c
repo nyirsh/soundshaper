@@ -124,8 +124,10 @@ static unsigned next_code(const char **s)
 
 static float fallback_scale(int size) { return size / 17.0f; }
 
-void text_draw(int x, int baseline, unsigned color, int size, const char *s)
+void text_draw(int x, int baseline, unsigned rgb, int size, const char *s)
 {
+    /* 0xRRGGBB (platform.h) as vita2d's 0xAABBGGRR */
+    unsigned color = RGBA8(rgb >> 16 & 255, rgb >> 8 & 255, rgb & 255, 255);
     if (!face) {
         if (fallback) vita2d_pgf_draw_text(fallback, x, baseline, color, fallback_scale(size), s);
         return;

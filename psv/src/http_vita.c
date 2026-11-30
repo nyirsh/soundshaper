@@ -125,13 +125,13 @@ int http_get(const char *path, buf *out, int *status, http_progress progress, vo
     char url[1024];
     *status = 0;
     if (!plain) {
-        snprintf(url, sizeof(url), "%s%s", SERVER_URL, path);
+        snprintf(url, sizeof(url), "%s%s", server_url, path);
         int r = get(url, out, status, progress, ctx, err, err_len);
         /* Not even connected: the Vita's HTTPS may not manage the server's, so plain HTTP, from now on */
-        if (r != -2 || strncmp(SERVER_URL, "https://", 8) != 0) return r == 0 ? 0 : -1;
+        if (r != -2 || strncmp(server_url, "https://", 8) != 0) return r == 0 ? 0 : -1;
         plain = 1;
     }
-    const char *host = strncmp(SERVER_URL, "https://", 8) == 0 ? SERVER_URL + 8 : SERVER_URL;
+    const char *host = strncmp(server_url, "https://", 8) == 0 ? server_url + 8 : server_url;
     snprintf(url, sizeof(url), "%s%s%s", strncmp(host, "http://", 7) == 0 ? "" : "http://", host, path);
     return get(url, out, status, progress, ctx, err, err_len) == 0 ? 0 : -1;
 }

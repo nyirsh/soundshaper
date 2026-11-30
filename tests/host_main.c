@@ -7,7 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-#include "../src/mods.h"
+#include "mods.h"
 
 static void print(void *ctx, const char *message)
 {

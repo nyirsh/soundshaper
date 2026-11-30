@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.5)
+cmake_minimum_required(VERSION 3.5...3.31)
 
 if(NOT DEFINED CMAKE_TOOLCHAIN_FILE)
   if(DEFINED ENV{VITASDK})
@@ -11,29 +11,35 @@ endif()
 project(SoundShaper C)
 include("$ENV{VITASDK}/share/vita.cmake" REQUIRED)
 
+# The version both consoles' apps have, ../VERSION ("1.41"): SOUNDSHAPER_VERSION, and the Vita's ##.## ("01.41")
+include(${CMAKE_CURRENT_SOURCE_DIR}/../version.cmake)
+
 set(VITA_APP_NAME "SoundShaper")
 set(VITA_TITLEID "SSHP00001")
-set(VITA_VERSION "01.41")
+set(VITA_VERSION "${SOUNDSHAPER_APP_VERSION}")
 
 set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -Wall -O2 -std=gnu99")
 
-add_executable(soundshaper
-  src/vita_main.c
-  src/common.c
-  src/md5.c
-  src/psarc.c
-  src/edits.c
-  src/mods.c
-  src/json.c
-  src/text.c
-  src/sha256.c
-  src/zip.c
-  src/server.c
-  src/http.c
-)
+set(SHARED ${CMAKE_CURRENT_SOURCE_DIR}/../shared)
 
-# The version, as mods.json says what made it: 01.20 as 1.20
-string(REGEX REPLACE "^0+([0-9])" "\\1" SOUNDSHAPER_VERSION "${VITA_VERSION}")
+add_executable(soundshaper
+  # The app, the same on the PS3 (../shared)
+  ${SHARED}/app/app.c
+  ${SHARED}/src/common.c
+  ${SHARED}/src/md5.c
+  ${SHARED}/src/psarc.c
+  ${SHARED}/src/edits.c
+  ${SHARED}/src/mods.c
+  ${SHARED}/src/json.c
+  ${SHARED}/src/sha256.c
+  ${SHARED}/src/zip.c
+  ${SHARED}/src/server.c
+  # The Vita's part of it (platform.h, text.h, http.h)
+  src/platform_vita.c
+  src/text_vita.c
+  src/http_vita.c
+)
+target_include_directories(soundshaper PRIVATE ${SHARED}/app ${SHARED}/src)
 target_compile_definitions(soundshaper PRIVATE SOUNDSHAPER_VERSION="${SOUNDSHAPER_VERSION}")
 
 target_link_libraries(soundshaper

@@ -1,0 +1,82 @@
+# Every push: both consoles' builds, each in its SDK's image (the Vita's in VitaSDK's, the PS3's in vitals-ps3-sdk), then the host
+# tests. On a push to main, once all of them passed, the release VERSION names is published when it isn't yet (tools/release.py): a
+# tag, a release with CHANGELOG.md's section for it, and soundshaper.vpk and soundshaper.pkg attached. On GitLab, and on the GitHub
+# mirror (nyirsh/soundshaper) too when the project has a GITHUB_TOKEN variable (docs/self-hosted-runner.md): the same files and notes,
+# as GitLab's push mirror copies the code there.
+#
+# Every job runs on the self-hosted runner tagged soundshaper (docs/self-hosted-runner.md): a Docker executor that only pulls the
+# jobs' images, with no access to its host's Docker.
+stages:
+  - build
+  - test
+  - release
+
+default:
+  tags: [soundshaper]
+  # A newer pipeline on the same branch cancels the older one's jobs (the project's "Auto-cancel redundant pipelines", on by default)
+  interruptible: true
+
+build-psv:
+  stage: build
+  image: vitasdk/vitasdk:latest
+  script:
+    - make build-psv
+  artifacts:
+    paths:
+      - psv/build/soundshaper.vpk
+    expire_in: 1 week
+
+build-ps3:
+  stage: build
+  image: nyirsh/vitals-ps3-sdk:latest
+  script:
+    # DOCKER= runs the build's commands right here, as the job is already in the image; it downloads zlib and stb_image, pinned
+    # (ps3/dependencies.cmake)
+    - make build-ps3 DOCKER='bash -c'
+  artifacts:
+    paths:
+      - ps3/build/soundshaper.pkg
+    expire_in: 1 week
+
+# The host tests: the patcher built as each console's app builds it, the server's config file, and the tools
+test:
+  stage: test
+  image: gcc:14
+  needs: []
+  script:
+    - make test
+
+.release:
+  stage: release
+  image: nyirsh/vitals-ps3-sdk:latest
+  needs:
+    - build-psv
+    - build-ps3
+    - test
+  # A publish already running finishes
+  interruptible: false
+  before_script:
+    - mkdir -p dist
+    - cp psv/build/soundshaper.vpk ps3/build/soundshaper.pkg dist/
+
+release:
+  extends: .release
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push"'
+  # Two pushes to main in a row never publish at once
+  resource_group: release
+  script:
+    - python3 tools/release.py gitlab dist/soundshaper.vpk dist/soundshaper.pkg
+
+# The same release on the GitHub mirror. GitLab's push mirror brings the commit (and the tag the GitLab release makes)
+# on its own schedule: release.py waits up to 10 minutes for the commit to be there before tagging it
+release-github:
+  extends: .release
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push" && $GITHUB_TOKEN'
+  resource_group: release-github
+  variables:
+    GITHUB_REPOSITORY: nyirsh/soundshaper
+    GITHUB_SHA: $CI_COMMIT_SHA
+  script:
+    - python3 tools/release.py github dist/soundshaper.vpk dist/soundshaper.pkg
