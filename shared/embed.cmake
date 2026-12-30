@@ -1,0 +1,16 @@
+# A file as a C array, for the app to have it on every console: start_screen_png in start_screen.h, header_logo_png in header_logo.h.
+# Included, embed(<file> <header>), the array named after the header; or on its own: cmake -DFROM=<file> -DTO=<header> -P embed.cmake
+function(embed from to)
+  get_filename_component(name "${to}" NAME_WE)
+  file(READ "${from}" hex HEX)
+  string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," bytes "${hex}")
+  file(WRITE "${to}.new" "static const unsigned char ${name}_png[] = {${bytes}};\n")
+  execute_process(COMMAND ${CMAKE_COMMAND} -E copy_if_different "${to}.new" "${to}")
+  file(REMOVE "${to}.new")
+  if(NOT CMAKE_SCRIPT_MODE_FILE)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${from}")
+  endif()
+endfunction()
+if(CMAKE_SCRIPT_MODE_FILE AND FROM)
+  embed("${FROM}" "${TO}")
+endif()

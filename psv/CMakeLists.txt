@@ -22,6 +22,11 @@ set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -Wall -O2 -std=gnu99")
 
 set(SHARED ${CMAKE_CURRENT_SOURCE_DIR}/../shared)
 
+# The screen SoundShaper adds to the game's own first ones, in the app itself
+include(${CMAKE_CURRENT_SOURCE_DIR}/../shared/embed.cmake)
+embed(${CMAKE_CURRENT_SOURCE_DIR}/start-screen.png ${CMAKE_CURRENT_BINARY_DIR}/start_screen.h)
+embed(${CMAKE_CURRENT_SOURCE_DIR}/../shared/art/header-logo.png ${CMAKE_CURRENT_BINARY_DIR}/header_logo.h)
+
 add_executable(soundshaper
   # The app, the same on the PS3 (../shared)
   ${SHARED}/app/app.c
@@ -39,8 +44,20 @@ add_executable(soundshaper
   src/text_vita.c
   src/http_vita.c
 )
-target_include_directories(soundshaper PRIVATE ${SHARED}/app ${SHARED}/src)
+target_include_directories(soundshaper PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${SHARED}/app ${SHARED}/src)
 target_compile_definitions(soundshaper PRIVATE SOUNDSHAPER_VERSION="${SOUNDSHAPER_VERSION}")
+
+# vita-elf-create puts the system's tables after the code, in what is left before the data's next 64 KB: when the code happened to end
+# just before that, they did not fit ("Cannot allocate ... bytes for SCE data"). So the linker's own script, with room always left there
+execute_process(COMMAND ${CMAKE_C_COMPILER} -Wl,--verbose OUTPUT_VARIABLE LINKER_SAYS ERROR_QUIET)
+string(REGEX REPLACE ".*\n====+\n(.*)\n====+.*" "\\1" LINKER_SCRIPT "${LINKER_SAYS}")
+string(REPLACE "  . = DATA_SEGMENT_ALIGN" "  . = . + 0x2000;\n  . = DATA_SEGMENT_ALIGN" ROOMY_SCRIPT "${LINKER_SCRIPT}")
+if(ROOMY_SCRIPT STREQUAL LINKER_SCRIPT)
+  message(WARNING "The linker's script is not as expected, so it is used as it is")
+else()
+  file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/soundshaper.ld "${ROOMY_SCRIPT}\n")
+  target_link_options(soundshaper PRIVATE -Wl,-T,${CMAKE_CURRENT_BINARY_DIR}/soundshaper.ld)
+endif()
 
 target_link_libraries(soundshaper
   vita2d

@@ -1,8 +1,8 @@
-# Every push: both consoles' builds, each in its SDK's image (the Vita's in VitaSDK's, the PS3's in vitals-ps3-sdk), then the host
-# tests. On a push to main, once all of them passed, the release VERSION names is published when it isn't yet (tools/release.py): a
-# tag, a release with CHANGELOG.md's section for it, and soundshaper.vpk and soundshaper.pkg attached. On GitLab, and on the GitHub
-# mirror (nyirsh/soundshaper) too when the project has a GITHUB_TOKEN variable (docs/self-hosted-runner.md): the same files and notes,
-# as GitLab's push mirror copies the code there.
+# Every push: every console's build, each in its SDK's image (the Vita's in VitaSDK's, the others' in vitals-ps3-sdk, vitals-ps4-sdk and
+# vitals-ps5-sdk), then the host tests. On a push to main, once all of them passed, the release VERSION names is published when it isn't
+# yet (tools/release.py): a tag, a release with CHANGELOG.md's section for it, and soundshaper.vpk, soundshaper.pkg, soundshaper-ps4.pkg
+# and soundshaper-ps5.zip attached. On GitLab, and on the GitHub mirror (nyirsh/soundshaper) too when the project has a GITHUB_TOKEN
+# variable (docs/self-hosted-runner.md): the same files and notes, as GitLab's push mirror copies the code there.
 #
 # Every job runs on the self-hosted runner tagged soundshaper (docs/self-hosted-runner.md): a Docker executor that only pulls the
 # jobs' images, with no access to its host's Docker.
@@ -38,6 +38,30 @@ build-ps3:
       - ps3/build/soundshaper.pkg
     expire_in: 1 week
 
+build-ps4:
+  stage: build
+  image: nyirsh/vitals-ps4-sdk:openorbis-v0.5.4
+  script:
+    # Right here too, as the PS3's
+    - make build-ps4 PS4_DOCKER='bash -c'
+  artifacts:
+    paths:
+      - ps4/build/soundshaper-ps4.pkg
+    expire_in: 1 week
+
+build-ps5:
+  stage: build
+  image:
+    name: nyirsh/vitals-ps5-sdk:payload-sdk-v0.50
+    entrypoint: [""]
+  script:
+    # Right here too
+    - make build-ps5 PS5_DOCKER='bash -c'
+  artifacts:
+    paths:
+      - ps5/build/soundshaper-ps5.zip
+    expire_in: 1 week
+
 # The host tests: the patcher built as each console's app builds it, the server's config file, and the tools
 test:
   stage: test
@@ -52,12 +76,14 @@ test:
   needs:
     - build-psv
     - build-ps3
+    - build-ps4
+    - build-ps5
     - test
   # A publish already running finishes
   interruptible: false
   before_script:
     - mkdir -p dist
-    - cp psv/build/soundshaper.vpk ps3/build/soundshaper.pkg dist/
+    - cp psv/build/soundshaper.vpk ps3/build/soundshaper.pkg ps4/build/soundshaper-ps4.pkg ps5/build/soundshaper-ps5.zip dist/
 
 release:
   extends: .release
@@ -66,7 +92,7 @@ release:
   # Two pushes to main in a row never publish at once
   resource_group: release
   script:
-    - python3 tools/release.py gitlab dist/soundshaper.vpk dist/soundshaper.pkg
+    - python3 tools/release.py gitlab dist/soundshaper.vpk dist/soundshaper.pkg dist/soundshaper-ps4.pkg dist/soundshaper-ps5.zip
 
 # The same release on the GitHub mirror. GitLab's push mirror brings the commit (and the tag the GitLab release makes)
 # on its own schedule: release.py waits up to 10 minutes for the commit to be there before tagging it
@@ -79,4 +105,4 @@ release-github:
     GITHUB_REPOSITORY: nyirsh/soundshaper
     GITHUB_SHA: $CI_COMMIT_SHA
   script:
-    - python3 tools/release.py github dist/soundshaper.vpk dist/soundshaper.pkg
+    - python3 tools/release.py github dist/soundshaper.vpk dist/soundshaper.pkg dist/soundshaper-ps4.pkg dist/soundshaper-ps5.zip

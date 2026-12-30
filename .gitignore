@@ -1,4 +1,4 @@
-# Builds: psv/build, ps3/build (with its downloaded dependencies), build/ (the host tool)
+# Builds: psv/build, ps3/build, ps4/build and ps5/build (with their downloaded dependencies), build/ (the host tool)
 build/
 CMakeFiles/
 CMakeCache.txt

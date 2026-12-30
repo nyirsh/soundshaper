@@ -1,4 +1,4 @@
-"""What both consoles' tools do the same way (psv/tools/vita_comms.py, ps3/tools/ps3_comms.py), as vitals has them
+"""What every console's tools do the same way (psv/tools/vita_comms.py, ps3/tools/ps3_comms.py, ps4/tools/ps4_comms.py), as vitals has them
 (github.com/nyirsh/vitals, shared/tools/console_ftp.py): the settings in .env, connecting, putting the app and the repository's mods on
 the console, and copying files off it without touching them."""
 
@@ -201,7 +201,7 @@ def upload_mods(ftp, root, platform, names):
         remove_tree(ftp, f"{root}/{name}")
         count = upload_tree(ftp, os.path.join(MODS, name), f"{root}/{name}")
         print(f"mods/{name} -> {root}/{name} ({count} file{'' if count == 1 else 's'})")
-    print(f"{len(mods)} mod{'' if len(mods) == 1 else 's'} uploaded: SELECT in SoundShaper reloads the list.")
+    print(f"{len(mods)} mod{'' if len(mods) == 1 else 's'} uploaded: SELECT (the touch pad on a PS4) in SoundShaper reloads the list.")
 
 
 def status(ftp, root, repatch, titles):

@@ -164,7 +164,49 @@ typedef struct {
     buf data;
 } packed;
 
-static int pack(const psarc *a, const char *data, size_t len, packed *p)
+/* Whether the archive keeps every file as it is, with only its list of paths compressed, as the PS4 game's do */
+static int stores_plain(const psarc *a)
+{
+    for (uint32_t i = 1; i < a->count; i++) {
+        const psarc_entry *e = &a->entries[i];
+        uint64_t left = e->size;
+        for (uint32_t b = e->first_block; left && b < a->block_count; b++) {
+            uint32_t expected = (uint32_t)(left < a->block_size ? left : a->block_size);
+            if (a->block_sizes[b] && a->block_sizes[b] < expected) return 0;
+            left -= expected;
+        }
+    }
+    return 1;
+}
+
+/* Whether the archive's paths are hashed in capitals, as the PS4 game's are, and not as they are written: the game finds files by it */
+static int hashes_capitals(const psarc *a)
+{
+    for (uint32_t i = 1; i < a->count; i++) {
+        uint8_t as_is[16];
+        if (!a->names[i]) continue;
+        md5(a->names[i], strlen(a->names[i]), as_is);
+        /* A path with no small letters says nothing */
+        const char *c = a->names[i];
+        while (*c && !(*c >= 'a' && *c <= 'z')) c++;
+        if (*c) return memcmp(as_is, a->entries[i].md5, 16) != 0;
+    }
+    return 0;
+}
+
+/* A path's hash as the archive has them: 0, or -1 when out of memory */
+static int hash_path(int capitals, const char *name, uint8_t out[16])
+{
+    size_t len = strlen(name);
+    char *copy = malloc(len + 1);
+    if (!copy) return -1;
+    for (size_t i = 0; i <= len; i++) copy[i] = capitals && name[i] >= 'a' && name[i] <= 'z' ? (char)(name[i] - 'a' + 'A') : name[i];
+    md5(copy, len, out);
+    free(copy);
+    return 0;
+}
+
+static int pack(const psarc *a, const char *data, size_t len, int plain, packed *p)
 {
     memset(p, 0, sizeof(*p));
     uint32_t n = blocks_of(a, len);
@@ -176,7 +218,7 @@ static int pack(const psarc *a, const char *data, size_t len, packed *p)
         size_t at = (size_t)i * a->block_size;
         uLong chunk = (uLong)(len - at < a->block_size ? len - at : a->block_size);
         uLongf zlen = bound;
-        if (compress2(z, &zlen, (const Bytef *)data + at, chunk, 9) == Z_OK && zlen < chunk) {
+        if (!plain && compress2(z, &zlen, (const Bytef *)data + at, chunk, 9) == Z_OK && zlen < chunk) {
             if (buf_append(&p->data, z, zlen) < 0) { free(z); return -1; }
             p->sizes[i] = (uint32_t)zlen;
         } else {
@@ -222,6 +264,7 @@ static int copy_bytes(FILE *from, uint64_t offset, uint64_t len, FILE *to, char 
 int psarc_write(const psarc *a, const char *out_path, const psarc_change *changes, int change_count,
                 log_fn log, void *log_ctx, char *err, size_t err_len)
 {
+    const int plain = stores_plain(a), capitals = hashes_capitals(a);
     int added = 0;
     for (int c = 0; c < change_count; c++)
         if (changes[c].index < 0) added++;
@@ -251,12 +294,12 @@ int psarc_write(const psarc *a, const char *out_path, const psarc_change *change
         if (ch->index < 0) {
             i = next++;
             names[i] = ch->name;
-            md5(ch->name, strlen(ch->name), md5s[i]);
+            if (hash_path(capitals, ch->name, md5s[i]) < 0) FAIL("out of memory");
         } else {
             if (ch->index == 0 || (uint32_t)ch->index >= a->count) FAIL("there is no entry %d to replace", ch->index);
             i = (uint32_t)ch->index;
         }
-        if (pack(a, ch->data, ch->len, &packs[i]) < 0) FAIL("out of memory");
+        if (pack(a, ch->data, ch->len, plain, &packs[i]) < 0) FAIL("out of memory");
         repacked[i] = 1;
         sizes[i] = ch->len;
     }
@@ -267,7 +310,7 @@ int psarc_write(const psarc *a, const char *out_path, const psarc_change *change
             if (i > 1 && buf_append(&list, "\n", 1) < 0) FAIL("out of memory");
             if (buf_append(&list, names[i], strlen(names[i])) < 0) FAIL("out of memory");
         }
-        if (pack(a, list.data, list.len, &packs[0]) < 0) FAIL("out of memory");
+        if (pack(a, list.data, list.len, 0, &packs[0]) < 0) FAIL("out of memory");
         repacked[0] = 1;
         sizes[0] = list.len;
     } else {
@@ -361,6 +404,7 @@ done:
 int psarc_create(const psarc *like, const char *out_path, const psarc_change *files, int count,
                  log_fn log, void *log_ctx, char *err, size_t err_len)
 {
+    const int plain = stores_plain(like), capitals = hashes_capitals(like);
     uint32_t total = (uint32_t)count + 1;
     packed *packs = calloc(total, sizeof(packed));
     buf list = { 0 };
@@ -374,9 +418,9 @@ int psarc_create(const psarc *like, const char *out_path, const psarc_change *fi
         if (i && buf_append(&list, "\n", 1) < 0) FAIL("out of memory");
         if (buf_append(&list, files[i].name, strlen(files[i].name)) < 0) FAIL("out of memory");
     }
-    if (pack(like, list.data ? list.data : "", list.len, &packs[0]) < 0) FAIL("out of memory");
+    if (pack(like, list.data ? list.data : "", list.len, 0, &packs[0]) < 0) FAIL("out of memory");
     for (int i = 0; i < count; i++)
-        if (pack(like, files[i].data, files[i].len, &packs[i + 1]) < 0) FAIL("out of memory");
+        if (pack(like, files[i].data, files[i].len, plain, &packs[i + 1]) < 0) FAIL("out of memory");
 
     uint32_t blocks = 0;
     for (uint32_t i = 0; i < total; i++) blocks += packs[i].count;
@@ -392,7 +436,7 @@ int psarc_create(const psarc *like, const char *out_path, const psarc_change *fi
     uint8_t *table = toc + 32 + total * 30;
     for (uint32_t i = 0; i < total; i++) {
         uint8_t *e = toc + 32 + i * 30;
-        if (i) md5(files[i - 1].name, strlen(files[i - 1].name), e);
+        if (i && hash_path(capitals, files[i - 1].name, e) < 0) FAIL("out of memory");
         put32(e + 16, first);
         put40(e + 20, i ? files[i - 1].len : list.len);
         put40(e + 25, at);

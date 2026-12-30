@@ -133,7 +133,8 @@ class GitLab:
             url = f"{self.api}/projects/{self.project}/packages/generic/soundshaper/{release}/{path.name}"
             call("PUT", url, self.headers, path.read_bytes(), "application/octet-stream")
             print(f"uploaded {path.name}")
-            links.append({"name": path.name, "url": url, "link_type": "package"})
+            # The path makes .../-/releases/permalink/latest/downloads/<name> always give the newest one
+            links.append({"name": path.name, "url": url, "direct_asset_path": f"/{path.name}", "link_type": "package"})
         # A job's token can't create a tag by itself: the release makes it, on this commit, first
         created, _ = call("POST", f"{self.api}/projects/{self.project}/releases", self.headers,
                           {"name": release, "tag_name": release, "ref": self.commit, "description": text,

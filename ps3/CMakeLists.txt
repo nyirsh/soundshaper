@@ -22,6 +22,11 @@ add_library(zlib STATIC
 target_include_directories(zlib PUBLIC ${ZLIB_DIR})
 target_compile_options(zlib PRIVATE -O2)
 
+# The screen SoundShaper adds to the game's own first ones, in the app itself
+include(${CMAKE_CURRENT_SOURCE_DIR}/../shared/embed.cmake)
+embed(${SHARED}/art/start-screen.png ${CMAKE_CURRENT_BINARY_DIR}/start_screen.h)
+embed(${SHARED}/art/header-logo.png ${CMAKE_CURRENT_BINARY_DIR}/header_logo.h)
+
 add_executable(soundshaper
   # The app, the same on the Vita (../shared)
   ${SHARED}/app/app.c
@@ -38,7 +43,7 @@ add_executable(soundshaper
   src/platform_ps3.c
   src/text_ps3.c
   src/http_ps3.c)
-target_include_directories(soundshaper PRIVATE src ${SHARED}/app ${SHARED}/src ${STB_DIR})
+target_include_directories(soundshaper PRIVATE ${CMAKE_CURRENT_BINARY_DIR} src ${SHARED}/app ${SHARED}/src ${STB_DIR})
 target_compile_features(soundshaper PRIVATE c_std_11)
 # Optimised: the PPU is in order, and the screen is drawn in software
 target_compile_options(soundshaper PRIVATE -O2 -Wall)
@@ -55,6 +60,7 @@ ps3_add_pkg(soundshaper
   CONTENTID "${SOUNDSHAPER_CONTENT_ID}"
   ICON "${CMAKE_CURRENT_SOURCE_DIR}/pkg/ICON0.PNG"
   SFOXML "${CMAKE_CURRENT_BINARY_DIR}/sfo.xml"
-  # What else the package has beside USRDIR: PIC1.PNG, the XMB's background behind the app (the Vita's pic0.png, 1920x1080). The
+  # What else the package has beside USRDIR: PIC1.PNG, the XMB's background behind the app (1920x1080), and PIC0.PNG
+  # (PIC2.PNG on a 4:3 screen), the app's name over it. The
   # package's rule doesn't see these change, so the root Makefile deletes the package before each build
   PKGFILES "${CMAKE_CURRENT_SOURCE_DIR}/pkg/files")

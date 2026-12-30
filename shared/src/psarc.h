@@ -49,7 +49,7 @@ int psarc_write(const psarc *a, const char *out_path, const psarc_change *change
 
 /*
  * A new archive at out_path holding only the files given (each one's name and data; index is not used), made like the archive given:
- * the same header, block size and compression.
+ * the same header and block size, its files compressed or not as that one's are, and their paths hashed the same way.
  */
 int psarc_create(const psarc *like, const char *out_path, const psarc_change *files, int count,
                  log_fn log, void *log_ctx, char *err, size_t err_len);

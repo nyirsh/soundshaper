@@ -24,6 +24,11 @@
 #endif
 #endif
 
+#ifdef SOUNDSHAPER_PS5
+/* ps5/src/folders_ps5.c: each name in a folder given to on; 0, or -1 when it cannot be listed */
+int ps5_each_name(const char *path, int (*on)(const char *name, void *ctx), void *ctx);
+#endif
+
 static int add_entry(dir_entry **entries, int *count, const char *name, int is_dir)
 {
     if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0) return 0;
@@ -35,6 +40,24 @@ static int add_entry(dir_entry **entries, int *count, const char *name, int is_d
     (*count)++;
     return 0;
 }
+
+#ifdef SOUNDSHAPER_PS5
+typedef struct
+{
+    const char *path;
+    dir_entry **entries;
+    int *count;
+} listing;
+
+static int add_name(const char *name, void *ctx)
+{
+    listing *l = ctx;
+    char full[1024];
+    struct stat st;
+    snprintf(full, sizeof(full), "%s/%s", l->path, name);
+    return add_entry(l->entries, l->count, name, stat(full, &st) == 0 && S_ISDIR(st.st_mode));
+}
+#endif
 
 int list_dir(const char *path, dir_entry **entries, int *count)
 {
@@ -50,6 +73,9 @@ int list_dir(const char *path, dir_entry **entries, int *count)
         if (add_entry(entries, count, e.d_name, SCE_S_ISDIR(e.d_stat.st_mode)) < 0) break;
     }
     sceIoDclose(dir);
+#elif defined(SOUNDSHAPER_PS5)
+    listing l = {path, entries, count};
+    return ps5_each_name(path, add_name, &l);
 #else
     DIR *dir = opendir(path);
     if (!dir) return -1;

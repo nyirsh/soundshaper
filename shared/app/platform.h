@@ -4,10 +4,11 @@
 #include <stddef.h>
 
 /*
- * What each console provides for the app (app.c), which is the same on both: the screen, the pads, where the game and the mods are,
- * and reading the game's data. The Vita's is psv/src, the PS3's ps3/src. text.h and http.h are theirs too.
+ * What each console provides for the app (app.c), which is the same on all of them: the screen, the pads, where the game and the mods are,
+ * and reading the game's data. The Vita's is psv/src, the PS3's ps3/src, the PS4's ps4/src. text.h and http.h are theirs too.
  *
- * The app lays its screen out in SCREEN_WIDTH x SCREEN_HEIGHT, the Vita's own; the PS3 draws that layout bigger, to fit its screen.
+ * The app lays its screen out in SCREEN_WIDTH x SCREEN_HEIGHT, the Vita's own; the PS3 and the PS4 draw that layout bigger, to fit
+ * their screens.
  */
 
 #define SCREEN_WIDTH 960
@@ -26,11 +27,15 @@ typedef struct
 
 typedef struct
 {
-    const char *name;           /* in a sentence: "Vita", "PS3" */
+    const char *name;           /* in a sentence: "Vita", "PS3", "PS4" */
     const char *mods_root;      /* the mods folder, with no '/' at its end */
     const char *games_place;    /* where the game is looked for, as people know it: "ux0:app" */
-    const char *repatch_root;   /* the folder whose <TITLE ID> folders rePatch (or r3patch) loads over the game */
+    const char *repatch_root;   /* the folder whose <TITLE ID> folders rePatch (or r3patch, or the PS4's plugin) loads over the game */
     const char *l_name, *r_name; /* the shoulder buttons, as the bar names them */
+    const char *start_name, *select_name; /* and START and SELECT, where the console calls them something else: else null */
+    /* What to say when no copy of the game is found, and what to do about it; null for "not installed", and where it was looked for */
+    const char *no_game, *no_game_hint;
+    int mods_archive_only; /* mods can only go in an archive of their own after the game's: the PS4's plugin loads no other */
     const platform_title *titles;
     int title_count;
 } platform_info;
@@ -47,7 +52,9 @@ int platform_exit_requested(void);
 void gfx_begin(unsigned clear);
 void gfx_end(void);
 void gfx_rect(int x, int y, int w, int h, unsigned color);
+/* A circle, and a line with round ends: both with smooth edges (shape.h) */
 void gfx_circle(int x, int y, int radius, unsigned color);
+void gfx_line(float x0, float y0, float x1, float y1, float width, unsigned color);
 
 /* An image: a PNG or a JPEG from its bytes, or null when it cannot be loaded */
 typedef struct gfx_image gfx_image;

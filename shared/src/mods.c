@@ -304,9 +304,10 @@ static void read_info(const char *path, mod_info *m)
         }
     }
     if (!(info.platforms & MODS_THIS_PLATFORM)) {
-        char names[64];
+        char names[64], here[16];
         mods_platform_names(info.platforms, names, sizeof(names));
-        snprintf(m->error, sizeof(m->error), "not made for PS Vita, only %s", names);
+        mods_platform_names(MODS_THIS_PLATFORM, here, sizeof(here));
+        snprintf(m->error, sizeof(m->error), "not made for %s, only %s", here, names);
         return;
     }
     /* All of it, but the folder, and the state, which are not mod.json's */
@@ -418,7 +419,7 @@ int mods_list(const char *root, mod_info **mods, int *count)
     *count = 0;
     dir_entry *entries;
     int entry_count;
-    if (list_dir(root, &entries, &entry_count) < 0) return 0;
+    if (list_dir(root, &entries, &entry_count) < 0) return -1;
 
     char path[1024];
     for (int e = 0; e < entry_count; e++) {
@@ -951,4 +952,11 @@ done:
     free(tried);
     buf_free(&marker);
     return status;
+}
+
+int mods_write_start_screen(const psarc *like, const char *out_path, const void *png, size_t len, char *err, size_t err_len)
+{
+    static const char MARKER[] = "Made by SoundShaper: its screen when the game starts\n";
+    const psarc_change files[] = {{-1, MODS_START_SCREEN, png, len}, {-1, MODS_MARKER, MARKER, sizeof(MARKER) - 1}};
+    return psarc_create(like, out_path, files, 2, 0, 0, err, err_len);
 }

@@ -4,9 +4,10 @@
 #include "psarc.h"
 
 /*
- * Mods are folders in the mods folder (ux0:data/soundshaper/ on the Vita, /dev_hdd0/soundshaper/ on the PS3), applied in the order of their names. Inside one, every file
- * is at the path it has in the game's archives: a plain file replaces the one there, or is added; a file ending in .edit changes part
- * of the one there (see edits.h). mod.json at its top is not a game file: it says what the mod is (name, id, version, author,
+ * Mods are folders in the mods folder (ux0:data/soundshaper/ on the Vita, /dev_hdd0/soundshaper/ on the PS3,
+ * /data/soundshaper/mods/ on the PS4), applied in the order of their names. Inside one, every file is at the path it has in the
+ * game's archives: a plain file replaces the one there, or is added; a file ending in .edit changes part of the one there (see
+ * edits.h). mod.json at its top is not a game file: it says what the mod is (name, id, version, author,
  * description, category, platforms, entities, and the mods it needs), and every mod has to have one, or it is listed but cannot be
  * installed. It can also have a changelog, screenshots, as the server allows (the screenshots are not game files either), and a
  * repositoryUrl, where its source is, and an exclude list of files and folders of its own that are not game files.
@@ -23,10 +24,12 @@ enum
     MOD_PLATFORM_OPENEGG = 16 /* "openegg" */
 };
 
-/* The platform this build installs mods for: a mod not made for it cannot be installed. The PS3's build defines SOUNDSHAPER_PS3; the
-   Vita's, and the host tests, are the Vita's */
+/* The platform this build installs mods for: a mod not made for it cannot be installed. The PS3's build defines SOUNDSHAPER_PS3, the
+   PS4's (which are the PS5's too) SOUNDSHAPER_PS4; the Vita's, and the host tests, are the Vita's */
 #ifdef SOUNDSHAPER_PS3
 #define MODS_THIS_PLATFORM MOD_PLATFORM_PS3
+#elif defined(SOUNDSHAPER_PS4)
+#define MODS_THIS_PLATFORM MOD_PLATFORM_PS4
 #else
 #define MODS_THIS_PLATFORM MOD_PLATFORM_PSVITA
 #endif
@@ -71,7 +74,8 @@ typedef struct
 
 /*
  * The mods in root, in the order of their folders; none enabled. Mods that share an id are not valid, and nor are mods that need a
- * mod that is not there or not valid, or that need themselves through the mods they need.
+ * mod that is not there or not valid, or that need themselves through the mods they need. 0, or -1 when root
+ * cannot be listed.
  */
 int mods_list(const char *root, mod_info **mods, int *count);
 
@@ -115,6 +119,8 @@ int mods_write_installed(const char *path, const mod_info *mods, int count);
  * scripts know it where they can't tell themselves (RPCS3 and OpenEgg run the PS3's scripts). Also what the server's list is asked for. */
 #ifdef SOUNDSHAPER_PS3
 #define MODS_PLATFORM "ps3"
+#elif defined(SOUNDSHAPER_PS4)
+#define MODS_PLATFORM "ps4"
 #else
 #define MODS_PLATFORM "psvita"
 #endif
@@ -151,5 +157,16 @@ int mods_build(const char *root, mod_info *mods, int count, const psarc *base, c
 
 /* What a build adds to the archive it writes, so that it is never taken for the game's own */
 #define MODS_MARKER "soundshaper.txt"
+
+/*
+ * An archive like the one given with only SoundShaper's start screen (a PNG): the picture the console's SoundShaper plugin shows before the
+ * game's own first ones. It has no mods.json: it is no mod, and over the mods' archive its list would hide theirs from the game.
+ */
+#if defined(SOUNDSHAPER_PS3) || defined(SOUNDSHAPER_PS4)
+#define MODS_START_SCREEN "PS3_Platformer/images/loadingScreens/soundshaper.png"
+#else
+#define MODS_START_SCREEN "Platformer/images/loadingScreens/soundshaper.png"
+#endif
+int mods_write_start_screen(const psarc *like, const char *out_path, const void *png, size_t len, char *err, size_t err_len);
 
 #endif

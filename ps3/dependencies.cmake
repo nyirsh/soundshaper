@@ -1,4 +1,4 @@
-# Pinned third-party sources, downloaded into the build folder on first use and checked against their SHA-256. To update one, change its
+# Pinned third-party sources, for the PS3's build and the PS4's, downloaded into the build folder on first use and checked against their SHA-256. To update one, change its
 # version and SHA-256 together.
 
 set(SOUNDSHAPER_DEPS_DIR "${CMAKE_BINARY_DIR}/deps")

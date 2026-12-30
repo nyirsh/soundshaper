@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1408" height="1408" viewBox="0 0 1408 1408">
+  <defs>
+    <radialGradient id="skin" gradientUnits="userSpaceOnUse" cx="704" cy="480" r="960">
+      <stop offset="0" stop-color="#f8d3bb"/><stop offset="0.6" stop-color="#f6cfb7"/><stop offset="1" stop-color="#ecc0a8"/>
+    </radialGradient>
+    <radialGradient id="coat" gradientUnits="userSpaceOnUse" cx="704" cy="920" r="900">
+      <stop offset="0" stop-color="#f76f73"/><stop offset="0.5" stop-color="#f36c70"/><stop offset="1" stop-color="#e25f62"/>
+    </radialGradient>
+  </defs>
+  <rect width="1408" height="1408" fill="url(#skin)"/>
+  <circle cx="304" cy="410" r="62" fill="#f7666b"/>
+  <circle cx="1101" cy="410" r="62" fill="#f7666b"/>
+  <rect x="481" y="470" width="444" height="49" rx="24.5" fill="#f7696e"/>
+  <path fill="url(#coat)" d="M0 716 C20 705 42 702 64 702 C150 702 222 756 308 805 C346 742 392 705 458 705 C560 705 630 780 703 872 C776 780 846 705 948 705 C1014 705 1060 742 1100 805 C1186 756 1258 702 1344 702 C1366 702 1388 705 1408 716 V1408 H0 Z"/>
+  <path fill="none" stroke="#f5cdb4" stroke-width="27" stroke-linejoin="miter" d="M-20 1108 L88 1037 C160 1040 228 1087 306 1134 C346 1072 392 1039 458 1039 C560 1039 630 1108 703 1198 C776 1108 846 1039 948 1039 C1014 1039 1060 1072 1100 1134 C1178 1087 1246 1040 1320 1037 L1428 1108"/>
+</svg>

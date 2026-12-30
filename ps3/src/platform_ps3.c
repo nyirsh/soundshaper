@@ -7,6 +7,7 @@
  * text is drawn at the screen's resolution rather than scaled up.
  */
 #include "platform.h"
+#include "shape.h"
 #include "ps3.h"
 
 #include <cell/cell_fs.h>
@@ -351,18 +352,18 @@ void gfx_rect(int x, int y, int w, int h, unsigned color)
     fill(to_x(x), to_y(y), to_x(x + w), to_y(y + h), color);
 }
 
-void gfx_circle(int cx, int cy, int radius, unsigned color)
+void gfx_line(float x0, float y0, float x1, float y1, float width, unsigned color)
 {
-    /* Row by row, each as wide as the circle is there */
-    float r = radius * ps3_scale, x = ps3_left + cx * ps3_scale, y = ps3_top + cy * ps3_scale;
-    for (int row = (int)(y - r); row <= (int)(y + r); row++)
-    {
-        float dy = row + 0.5f - y, span = r * r - dy * dy;
-        if (span < 0)
-            continue;
-        float half = __builtin_sqrtf(span);
-        fill((int)(x - half + 0.5f), row, (int)(x + half + 0.5f), row + 1, color);
-    }
+    shape_draw(ps3_canvas, ps3_canvas_width, ps3_canvas_height, ps3_left + x0 * ps3_scale, ps3_top + y0 * ps3_scale,
+               ps3_left + x1 * ps3_scale, ps3_top + y1 * ps3_scale, width * ps3_scale / 2, color);
+}
+
+/* Its edges on whole pixels, as gfx_rect's are, so that the corners of a rectangle meet its sides whatever the scale is */
+void gfx_circle(int x, int y, int radius, unsigned color)
+{
+    int left = to_x(x - radius), right = to_x(x + radius), top = to_y(y - radius), bottom = to_y(y + radius);
+    float cx = (left + right) / 2.0f, cy = (top + bottom) / 2.0f, r = (right - left + bottom - top) / 4.0f;
+    shape_draw(ps3_canvas, ps3_canvas_width, ps3_canvas_height, cx, cy, cx, cy, r, color);
 }
 
 struct gfx_image
