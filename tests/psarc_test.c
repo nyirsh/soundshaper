@@ -66,19 +66,35 @@ static void check(const char *path, int ps4)
     psarc_close(&a);
     free(big);
 
-    /* The start screen's: the picture and what marks it as SoundShaper's, and no list of mods */
-    CHECK(mods_write_start_screen(&like, path, "a picture", 9, err, sizeof(err)) == 0);
-    if (psarc_open(&a, path, err, sizeof(err)) < 0) {
+    /*
+     * The start screen's: the picture and what marks it as SoundShaper's, and no list of mods; and the game's Main.gm as the
+     * mods left it, changed to show it. The archive at path stands for the mods' one.
+     */
+    static const char script[] = "// a mod's\r\n    this.stateIndex = 7;\r\n    this.states = {};\r\n\tif (this.stateIndex == 0) {\r\n\t    drawList.pushMatrix();\r\n\t}\r\n";
+    char mods_path[1100];
+    snprintf(mods_path, sizeof(mods_path), "%s.mods", path);
+    psarc_change main_gm = {-1, "Main.gm", script, sizeof(script) - 1}, other = {-1, "Main.gm", "nothing to change", 17};
+    CHECK(psarc_create(&like, mods_path, &main_gm, 1, 0, 0, err, sizeof(err)) == 0);
+    if (mods_write_start_screen(0, &like, mods_path, path, "a picture", 9, err, sizeof(err)) < 0 || psarc_open(&a, path, err, sizeof(err)) < 0) {
         printf("%s\n", err);
         failures++;
         return;
     }
     buf picture = {0};
-    CHECK(a.count == 3 && psarc_find(&a, MODS_MARKER) > 0 && psarc_find(&a, MODS_LIST_NAME) < 0);
+    CHECK(psarc_find(&a, MODS_MARKER) > 0 && psarc_find(&a, MODS_LIST_NAME) < 0);
     CHECK(psarc_find(&a, MODS_START_SCREEN) == 1 && psarc_read(&a, 1, &picture, err, sizeof(err)) == 0);
     CHECK(picture.len == 9 && memcmp(picture.data, "a picture", 9) == 0);
     buf_free(&picture);
+    int at = psarc_find(&a, "Main.gm");
+    CHECK(a.count == 4 && at > 0 && psarc_read(&a, (uint32_t)at, &picture, err, sizeof(err)) == 0 && buf_append(&picture, "", 1) == 0);
+    CHECK(picture.data && strstr(picture.data, "// a mod's\r\n    this.stateIndex = 1;\r\n") && strstr(picture.data, "\"Platformer/images/loadingScreens/" MODS_START_SCREEN_FILE "\"") &&
+          strstr(picture.data, "\r\n\t} else if (this.stateIndex == 0) {\r\n") && !strstr(picture.data, "= 7;"));
+    buf_free(&picture);
+    /* A Main.gm that can't be changed: no start screen, rather than half of it */
+    CHECK(psarc_create(&like, mods_path, &other, 1, 0, 0, err, sizeof(err)) == 0);
+    CHECK(mods_write_start_screen(0, &like, mods_path, path, "a picture", 9, err, sizeof(err)) < 0 && strstr(err, "Main.gm"));
     psarc_close(&a);
+    remove(mods_path);
 }
 
 int main(int argc, char **argv)

@@ -109,6 +109,8 @@ test:
 	$(CC) $(HOST_CFLAGS) -DSOUNDSHAPER_PS4 tests/host_main.c $(SHARED_SRC) -lz -o build/tests/soundshaper-host-ps4
 	$(CC) $(HOST_CFLAGS) tests/psarc_test.c $(SHARED_SRC) -lz -o build/tests/psarc_test
 	build/tests/psarc_test build/tests
+	$(CC) $(HOST_CFLAGS) -DSOUNDSHAPER_PS4 tests/psarc_test.c $(SHARED_SRC) -lz -o build/tests/psarc_test-ps4
+	build/tests/psarc_test-ps4 build/tests
 	$(CC) $(HOST_CFLAGS) tests/config_test.c $(SHARED_SRC) shared/src/server.c -lz -o build/tests/config_test
 	build/tests/config_test build/tests
 	python3 -m py_compile shared/tools/console_ftp.py psv/tools/vita_comms.py ps3/tools/ps3_comms.py ps4/tools/ps4_comms.py ps5/tools/ps5_comms.py tools/release.py

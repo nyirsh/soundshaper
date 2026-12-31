@@ -1881,7 +1881,7 @@ static int stash(const char *folder, const char *relative, int depth, int action
 }
 
 /* The start screen's archive, next to the mods' one at mods_path. The mods are fine without it, so an error is only said */
-static void install_start_screen(const psarc *like, const char *mods_path)
+static void install_start_screen(const psarc *game, const psarc *update, const char *mods_path)
 {
     char path[512], tmp[520], err[512];
     const char *slash = strrchr(mods_path, '/');
@@ -1892,10 +1892,13 @@ static void install_start_screen(const psarc *like, const char *mods_path)
         return;
     }
     snprintf(tmp, sizeof(tmp), "%s.tmp", path);
-    if (mods_write_start_screen(like, tmp, start_screen_png, sizeof(start_screen_png), err, sizeof(err)) < 0)
+    if (mods_write_start_screen(game, update, mods_path, tmp, start_screen_png, sizeof(start_screen_png), err, sizeof(err)) < 0)
     {
-        say_in(BAD, err);
+        char message[600];
+        snprintf(message, sizeof(message), "No start screen: %s", err);
+        say_in(TEXT, message);
         remove(tmp);
+        remove(path); /* one from before has another Main.gm than these mods' */
         return;
     }
     remove(path);
@@ -2044,7 +2047,7 @@ static void install(void)
     }
     replaced = 1;
     if (only_changes)
-        install_start_screen(target, out);
+        install_start_screen(have_base ? &base : 0, target, out);
     if (mods_write_installed(list, mods, mod_count) < 0)
         say_in(BAD, "mods.json could not be written.");
     remove_legacy_list(id);

@@ -2,6 +2,11 @@
 
 Each version's section is its release's notes: CI publishes the version in `VERSION` with its section here (`tools/release.py`).
 
+## 2.1
+
+- The SOUND SHAPER start screen is the same on every console, and the game shows it itself: after its own first screens and just before the menu, for 3 seconds or until **X** is pressed. It now shows on the Vita and the PS3 too; on the PS4 and the PS5 it was before the Sony screen. Install your mods again to get it
+- On the PS4 and the PS5, use it with the SoundShaper plugin 1.2.0 or the payload 1.2: older ones count the start screen as one more mod in their message
+
 ## 2.0
 
 - A new look, the same on every console: mods by category, a switch for each, the selected mod's card with its screenshot beside the list, and how many changes there are to install. **L** / **R** change category, **Square** updates a mod (it was **R**), **SELECT** opens a menu to refresh or to change the game's version (which was **Square**), and up and down repeat while held

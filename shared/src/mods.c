@@ -954,9 +954,72 @@ done:
     return status;
 }
 
-int mods_write_start_screen(const psarc *like, const char *out_path, const void *png, size_t len, char *err, size_t err_len)
+/*
+ * The game's program draws its first screens, then starts Main.gm, which has a list of such screens too, but leaves it empty and goes to
+ * the menu. This puts ours in that list. It is third, as the list draws the first one with a warning's texts, and says "No Process" until
+ * then. The game draws the others at the size of their picture: ours fills the screen, whatever the resolution.
+ */
+static const char START_SCREEN_EDIT[] =
+    "@@ find any-indent\n"
+    "this.stateIndex = 7;\n"
+    "this.states = {};\n"
+    "@@ replace\n"
+    "this.stateIndex = 1;\n"
+    "this.states = {\n"
+    "    {},\n"
+    "    {},\n"
+    "    {\n"
+    "        texture = \"Platformer/images/loadingScreens/" MODS_START_SCREEN_FILE "\",\n"
+    "        countDown = 3000.0f,\n"
+    "        colour = COLOUR(0.859, 0.816, 0.8),\n"
+    "        fillsScreen = true\n"
+    "    }\n"
+    "};\n"
+    "@@ end\n"
+    "@@ find any-indent\n"
+    "if (this.stateIndex == 0) {\n"
+    "    drawList.pushMatrix();\n"
+    "@@ replace\n"
+    "if (?this.states[this.stateIndex].fillsScreen) {\n"
+    "    drawList.drawTextureByHandle(-ar/2,-0.5, ar/2,-0.5, ar/2,0.5, -ar/2,0.5, this.texture);\n"
+    "} else if (this.stateIndex == 0) {\n"
+    "    drawList.pushMatrix();\n"
+    "@@ end\n";
+
+/* Main.gm as the mods at mods_path left it, or else as the game has it, with the start screen */
+static int start_screen_script(const psarc *base, const psarc *patch, const char *mods_path, buf *out, char *err, size_t err_len)
+{
+    psarc mods;
+    edit_list edits = { 0 };
+    char why[256];
+    int index, result;
+    if (psarc_open(&mods, mods_path, err, err_len) < 0) return -1;
+    if ((index = psarc_find(&mods, "Main.gm")) >= 0) result = psarc_read(&mods, (uint32_t)index, out, err, err_len);
+    else if ((index = psarc_find(patch, "Main.gm")) >= 0) result = psarc_read(patch, (uint32_t)index, out, err, err_len);
+    else if (base && (index = psarc_find(base, "Main.gm")) >= 0) result = psarc_read(base, (uint32_t)index, out, err, err_len);
+    else { snprintf(err, err_len, "the game has no Main.gm"); result = -1; }
+    psarc_close(&mods);
+    if (result < 0) return -1;
+    if (edits_parse(START_SCREEN_EDIT, sizeof(START_SCREEN_EDIT) - 1, &edits, why, sizeof(why)) < 0 ||
+        edits_apply(out, &edits, why, sizeof(why)) < 0) {
+        snprintf(err, err_len, "Main.gm: %s", why);
+        result = -1;
+    }
+    edits_free(&edits);
+    return result;
+}
+
+int mods_write_start_screen(const psarc *base, const psarc *patch, const char *mods_path, const char *out_path, const void *png, size_t len,
+                            char *err, size_t err_len)
 {
     static const char MARKER[] = "Made by SoundShaper: its screen when the game starts\n";
-    const psarc_change files[] = {{-1, MODS_START_SCREEN, png, len}, {-1, MODS_MARKER, MARKER, sizeof(MARKER) - 1}};
-    return psarc_create(like, out_path, files, 2, 0, 0, err, err_len);
+    buf script = { 0 };
+    int count = 2, result = -1;
+    psarc_change files[3] = {{-1, MODS_START_SCREEN, png, len}, {-1, MODS_MARKER, MARKER, sizeof(MARKER) - 1}};
+    if (start_screen_script(base, patch, mods_path, &script, err, err_len) < 0) goto done;
+    files[count++] = (psarc_change){-1, "Main.gm", script.data, script.len};
+    result = psarc_create(patch, out_path, files, count, 0, 0, err, err_len);
+done:
+    buf_free(&script);
+    return result;
 }

@@ -159,14 +159,23 @@ int mods_build(const char *root, mod_info *mods, int count, const psarc *base, c
 #define MODS_MARKER "soundshaper.txt"
 
 /*
- * An archive like the one given with only SoundShaper's start screen (a PNG): the picture the console's SoundShaper plugin shows before the
- * game's own first ones. It has no mods.json: it is no mod, and over the mods' archive its list would hide theirs from the game.
+ * SoundShaper's start screen (a PNG), in an archive of its own that goes over the mods' one, made like patch. The game shows it itself:
+ * the archive also has its Main.gm, as the mods at mods_path left it, changed to show it after its own ones; when that can't be
+ * changed, nothing is written. It has no mods.json: it is no mod, and over the mods' archive its list would hide theirs from the game.
+ * base may be null.
  */
-#if defined(SOUNDSHAPER_PS3) || defined(SOUNDSHAPER_PS4)
-#define MODS_START_SCREEN "PS3_Platformer/images/loadingScreens/soundshaper.png"
+#ifdef SOUNDSHAPER_PS4
+/* Not soundshaper.png: the plugin 1.1.0 and the payload 1.1 show that one themselves, before the game's own, and it would be there twice */
+#define MODS_START_SCREEN_FILE "soundshaper_start.png"
 #else
-#define MODS_START_SCREEN "Platformer/images/loadingScreens/soundshaper.png"
+#define MODS_START_SCREEN_FILE "soundshaper.png"
 #endif
-int mods_write_start_screen(const psarc *like, const char *out_path, const void *png, size_t len, char *err, size_t err_len);
+#if defined(SOUNDSHAPER_PS3) || defined(SOUNDSHAPER_PS4)
+#define MODS_START_SCREEN "PS3_Platformer/images/loadingScreens/" MODS_START_SCREEN_FILE
+#else
+#define MODS_START_SCREEN "Platformer/images/loadingScreens/" MODS_START_SCREEN_FILE
+#endif
+int mods_write_start_screen(const psarc *base, const psarc *patch, const char *mods_path, const char *out_path, const void *png, size_t len,
+                            char *err, size_t err_len);
 
 #endif
